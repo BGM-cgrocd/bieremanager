@@ -299,7 +299,7 @@ body{font-family:'Inter',sans-serif;background:var(--dark);color:var(--text);min
 <!-- CONFIG -->
 <div class="content" id="tab-config">
   <div class="section-title">⚙️ Configuration</div>
-  <div style="font-size:11px;color:var(--text-muted);margin:-8px 0 12px">Version du 04/12/2026 · contrôle du remplissage</div>
+  <div style="font-size:11px;color:var(--text-muted);margin:-8px 0 12px">Version du 04/12/2026 (b) · contrôle du remplissage</div>
   <div class="card">
     <div class="card-title">💾 Sauvegarde des données</div>
     <div id="derniere-sauvegarde" style="font-size:12px;margin-bottom:10px"></div>
@@ -324,6 +324,7 @@ body{font-family:'Inter',sans-serif;background:var(--dark);color:var(--text);min
       <button class="btn btn-secondary" style="flex:1;margin:0" onclick="forcePull()">📥 Synchroniser</button>
     </div>
     <div id="sync-result" style="margin-top:10px;font-size:12px"></div>
+    <div id="taille-donnees" style="margin-top:12px;font-size:12px"></div>
     <div style="margin-top:12px;padding:10px;background:var(--dark2);border-radius:8px;border-left:3px solid var(--amber)">
       <div style="font-size:11px;color:var(--amber-light);font-weight:700;margin-bottom:6px">📋 Comment obtenir le Bin ID et la clé API ?</div>
       <div style="font-size:11px;color:var(--text-muted);line-height:1.8">
@@ -912,7 +913,7 @@ function migrate(){
   if(!state.stockLog) state.stockLog={};
   // Contrôles du remplissage des bouteilles (procédure PRO-MET-01)
   if(!state.controles) state.controles=[];
-  crSemer();
+  crAlleger();
   upgradeTireusesInox();
   state.bieres.forEach(b=>{
     FORMATS.forEach(t=>{if(!state.stock[t])state.stock[t]={};if(state.stock[t][b]===undefined)state.stock[t][b]=0;});
@@ -950,7 +951,7 @@ async function pushToSheets(){
       method:'PUT',headers,body:JSON.stringify(state)
     });
     if(res.ok){showSync('ok');}
-    else{const t=await res.text();console.error('push:',res.status,t);showSync('error');}
+    else{const t=await res.text();console.error('push:',res.status,t);showSync('error');if(/100kb/i.test(t)){const el=document.getElementById('sync-status');if(el)el.textContent='⚠️ Données > 100 Ko';}}
   }catch(e){console.error('push:',e);showSync('error');}
   isSyncing=false;
 }
@@ -1037,8 +1038,8 @@ async function forcePull(){
     const data=await res.json();
     const record=data.record!==undefined?data.record:data;
     if(record&&record.commandes!==undefined){
-      state=record;migrate();
-      localStorage.setItem(STORE_KEY,JSON.stringify(state));
+      const garderLocal=(state.lastModified||0)>(record.lastModified||0)&&!confirm('Cet appareil contient des modifications qui ne sont pas encore en ligne.\n\nOK : les remplacer par la version en ligne.\nAnnuler : garder celles de cet appareil et les envoyer.');
+      if(!garderLocal){state=record;migrate();localStorage.setItem(STORE_KEY,JSON.stringify(state));}
       renderAll();
       // TEST 2 : écriture
       out.innerHTML='<span style="color:var(--amber)">🔄 Test écriture...</span>';
@@ -1047,7 +1048,7 @@ async function forcePull(){
         const h2={'Content-Type':'application/json'};if(apiKey)h2['X-Master-Key']=apiKey;
         const w=await fetch(`https://api.jsonbin.io/v3/b/${binId}`,{method:'PUT',headers:h2,body:JSON.stringify(state)});
         if(w.ok){out.innerHTML='<span style="color:#69F0AE">✅ Synchro complète OK (lecture + écriture) !</span>';}
-        else{const wt=await w.text();out.innerHTML=`<span style="color:var(--orange)">⚠️ Lecture OK mais écriture échouée (${w.status}).<br>${wt.slice(0,140)}<br><b>→ Il faut ajouter la clé API (Master Key) pour écrire.</b></span>`;}
+        else{const wt=await w.text();out.innerHTML=`<span style="color:var(--orange)">⚠️ Lecture OK mais écriture échouée (${w.status}).<br>${wt.slice(0,140)}<br><b>${/100kb/i.test(wt)?'→ Données trop volumineuses pour JSONBin gratuit (limite : 100 Ko). Voir la taille des données ci-dessous.':'→ Il faut ajouter la clé API (Master Key) pour écrire.'}</b></span>`;}
       }catch(e){out.innerHTML='<span style="color:var(--orange)">⚠️ Lecture OK, écriture bloquée : '+e.message+'</span>';}
     }else{
       out.innerHTML='<span style="color:var(--orange)">⚠️ Bin lu mais format inattendu</span>';
@@ -3710,6 +3711,7 @@ function deleteIngredient(){
 }
 
 function renderConfig(){
+  renderTailleDonnees();
   // Indicateur dernière sauvegarde
   const ds=document.getElementById('derniere-sauvegarde');
   if(ds){
@@ -4316,7 +4318,7 @@ function crBadge(k){
 
 // ---------- Liste des contrôles (sous-onglet de Brassage)
 function renderControles(){
-  const cs=[...state.controles].sort((a,b)=>(b.date||'').localeCompare(a.date||'')||String(a.lot||'').localeCompare(String(b.lot||'')));
+  const cs=crTous().sort((a,b)=>(b.date||'').localeCompare(a.date||'')||String(a.lot||'').localeCompare(String(b.lot||'')));
   let html=`<button class="btn btn-primary" style="margin-bottom:12px" onclick="openControleModal()">＋ Nouveau contrôle de remplissage</button>`;
   if(!cs.length){
     html+='<div style="color:var(--text-muted);font-size:13px;text-align:center;padding:24px">Aucun contrôle enregistré.</div>';
@@ -4342,9 +4344,14 @@ function renderControles(){
   }
   document.getElementById('brassage-sub').innerHTML=html;
 }
+function crSupprimer(id){
+  state.controles=state.controles.filter(x=>x.id!==id);
+  // un contrôle fourni avec l'appli est seulement masqué
+  if(crIntegres().some(x=>x.id===id)&&!state.controlesMasques.includes(id))state.controlesMasques.push(id);
+}
 function deleteControle(id){
   if(!confirm('Supprimer ce contrôle de remplissage ?'))return;
-  state.controles=state.controles.filter(x=>x.id!==id);
+  crSupprimer(id);
   save();renderControles();
 }
 
@@ -4375,8 +4382,8 @@ function crLotChange(){
   if(br&&!nom.value.trim())nom.value=br.nomBase||br.nom||'';
 }
 function openControleModal(id=null){
-  const c=id?state.controles.find(x=>x.id===id):null;
-  const dernier=[...state.controles].filter(x=>x.type!=='stock').sort((a,b)=>(b.date||'').localeCompare(a.date||''))[0];
+  const c=id?crTrouver(id):null;
+  const dernier=crTous().filter(x=>x.type!=='stock').sort((a,b)=>(b.date||'').localeCompare(a.date||''))[0];
   const v=(i,val)=>{document.getElementById(i).value=(val==null?'':val);};
   v('cr-edit-id',id||'');
   document.getElementById('cr-modal-title').textContent=c?'Modifier le contrôle':'Nouveau contrôle de remplissage';
@@ -4385,7 +4392,7 @@ function openControleModal(id=null){
   v('cr-date',c?c.date:todayStr());v('cr-produites',c?c.produites:'');
   v('cr-operateur',c?c.operateur:'');v('cr-controleur',c?c.controleur:'');v('cr-date-pesee',c?c.datePesee:'');
   // noms déjà utilisés, proposés à la saisie
-  const noms=[...new Set(state.controles.flatMap(x=>[x.operateur,x.controleur]).filter(Boolean))].sort();
+  const noms=[...new Set(crTous().flatMap(x=>[x.operateur,x.controleur]).filter(Boolean))].sort();
   document.getElementById('cr-noms-liste').innerHTML=noms.map(n=>`<option value="${crEsc(n)}">`).join('');
   v('cr-tare',c?c.tare:(dernier&&dernier.tare!=null?dernier.tare:216));
   v('cr-sg',c&&c.sg!=null?String(c.sg).replace('.',','):'');
@@ -4403,7 +4410,7 @@ function openControleModal(id=null){
 function crLireFormulaire(){
   const g=i=>document.getElementById(i).value;
   const id=g('cr-edit-id');
-  const ancien=id?state.controles.find(x=>x.id===id):null;
+  const ancien=id?crTrouver(id):null;
   const lot=g('cr-lot').trim();
   const obj=Object.assign({},ancien||{},{
     id:id||null,type:g('cr-type'),
@@ -4478,20 +4485,20 @@ function saveControle(){
   const obj=crLireFormulaire();
   if(!obj.nom&&!obj.lot){alert('Indique au moins la bière ou le numéro de lot.');return;}
   if(!obj.date){alert('Indique la date.');return;}
-  if(obj.id){state.controles=state.controles.map(x=>x.id===obj.id?obj:x);}
-  else{obj.id='cr'+(state.nextId++);state.controles.push(obj);}
+  if(obj.id&&state.controles.some(x=>x.id===obj.id)){state.controles=state.controles.map(x=>x.id===obj.id?obj:x);}
+  else{if(!obj.id)obj.id='cr'+(state.nextId++);state.controles.push(obj);} // un contrôle fourni avec l'appli, une fois modifié, est enregistré dans les données
   save();closeModal('modal-controle');renderControles();
 }
 function deleteControleFromModal(){
   const id=document.getElementById('cr-edit-id').value;
   if(!id||!confirm('Supprimer ce contrôle de remplissage ?'))return;
-  state.controles=state.controles.filter(x=>x.id!==id);
+  crSupprimer(id);
   save();closeModal('modal-controle');renderControles();
 }
 
 // ---------- Fiche A4 (impression ou PDF)
 function imprimerControle(id){
-  const c=state.controles.find(x=>x.id===id);
+  const c=crTrouver(id);
   if(!c)return;
   const k=crCalc(c),stock=c.type==='stock';
   const e=crEsc,vide='&nbsp;';
@@ -4555,7 +4562,7 @@ function imprimerControle(id){
   // Ensemble du lot (plusieurs tirages du même lot)
   let ensemble='';
   if(!stock&&c.lot){
-    const freres=state.controles.filter(x=>x.type!=='stock'&&x.lot===c.lot).sort((a,b)=>(a.date||'').localeCompare(b.date||''));
+    const freres=crTous().filter(x=>x.type!=='stock'&&x.lot===c.lot).sort((a,b)=>(a.date||'').localeCompare(b.date||''));
     if(freres.length>1){
       const vols=[];let nd=0,complet=true;
       freres.forEach(f=>{const kf=crCalc(f);if(kf.rho==null||!kf.n){complet=false;return;}kf.tous.forEach(p=>vols.push(kf.vol(p)));nd+=kf.nDef;});
@@ -4630,13 +4637,39 @@ function imprimerControle(id){
   w.document.close();
 }
 
-// ---------- Pesées déjà faites, chargées une seule fois dans les données
-function crSemer(){
-  const V=1;
-  if((state.controlesSeed||0)>=V)return;
-  const ids=new Set(state.controles.map(c=>c.id));
-  crDonneesInitiales().forEach(c=>{if(!ids.has(c.id))state.controles.push(c);});
-  state.controlesSeed=V;
+// ---------- Pesées déjà faites : fournies avec l'appli, hors des données synchronisées
+// (elles ne pèsent donc rien dans JSONBin). Seuls les contrôles créés ou modifiés sont enregistrés.
+function crIntegres(){if(!crIntegres.cache)crIntegres.cache=crDonneesInitiales();return crIntegres.cache;}
+function crTous(){
+  const masques=new Set(state.controlesMasques||[]),perso=new Set(state.controles.map(c=>c.id));
+  return crIntegres().filter(c=>!masques.has(c.id)&&!perso.has(c.id)).concat(state.controles);
+}
+function crTrouver(id){return crTous().find(c=>c.id===id);}
+function crForme(o){ // forme canonique, pour comparer deux contrôles
+  if(Array.isArray(o))return '['+o.map(crForme).join(',')+']';
+  if(o&&typeof o==='object')return '{'+Object.keys(o).sort().filter(k=>{const v=o[k];return !(v===''||v==null||(Array.isArray(v)&&!v.length));}).map(k=>JSON.stringify(k)+':'+crForme(o[k])).join(',')+'}';
+  return JSON.stringify(o);
+}
+function crAlleger(){
+  if(!state.controlesMasques)state.controlesMasques=[];
+  // retire des données les pesées fournies avec l'appli quand elles n'ont pas été modifiées
+  const ref={};crIntegres().forEach(c=>{ref[c.id]=crForme(c);});
+  state.controles=state.controles.filter(c=>!(ref[c.id]&&ref[c.id]===crForme(c)));
+  state.controlesSeed=1; // évite que les versions des 03 et 04/12 les rechargent dans les données
+}
+
+// ---------- Taille des données synchronisées (JSONBin gratuit : 100 Ko par enregistrement)
+function renderTailleDonnees(){
+  const el=document.getElementById('taille-donnees');if(!el)return;
+  const oct=o=>new Blob([JSON.stringify(o)]).size;
+  const total=oct(state),limite=100000,pct=Math.round(100*total/limite);
+  const ko=n=>(n/1000).toFixed(1).replace('.',',')+' Ko';
+  const coul=pct>=95?'#FF8A80':(pct>=80?'#FFAB40':'#69F0AE');
+  const parts=Object.keys(state).map(k=>[k,oct(state[k])]).sort((a,b)=>b[1]-a[1]).slice(0,8);
+  el.innerHTML=`<div style="font-weight:700;color:${coul}">📦 Taille des données : ${ko(total)} sur 100 Ko (${pct} %)</div>
+    <div style="background:var(--dark3);border-radius:6px;height:8px;margin:6px 0;overflow:hidden"><div style="background:${coul};height:8px;width:${Math.min(100,pct)}%"></div></div>
+    <div style="color:var(--text-muted);font-size:11px;line-height:1.5">${parts.map(p=>`${p[0]} : ${ko(p[1])}`).join(' · ')}</div>
+    ${pct>=95?'<div style="color:#FF8A80;margin-top:4px">Au-delà de 100 Ko, JSONBin gratuit refuse l\'enregistrement et la synchro s\'arrête.</div>':''}`;
 }
 function crDonneesInitiales(){return [{"id":"cr-stock-L260616","type":"stock","biere":"L","nom":"Lager (L)","lot":"L260616","date":"2026-11-29","datePesee":"2026-11-29","dateSg":"2026-11-30","produites":1192,"tirages":"520 le 09/07/2026 ; 672 le 16/07/2026","tare":212.25,"sg":1.011,"cartons":[{"nom":"Carton 1","poids":[545,542,544,544,543,542,543,545,546,543,542,546]},{"nom":"Carton 2","poids":[548,549,542,543,545,547,548,549,548,548,549,544]}],"eau":{"date":"2026-11-30","pleine":548,"vide":214,"eau":545},"obs":"Carton 1, n° 5 (543 g) et n° 6 (542 g) : légèrement au-dessus du niveau nominal ; n° 11 (542 g) : au niveau. Aucune bouteille signalée en dessous."},{"id":"cr-stock-B260713","type":"stock","biere":"B","nom":"Blanche (B)","lot":"B260713","date":"2026-11-29","datePesee":"2026-11-29","dateSg":"2026-11-30","produites":1180,"tirages":"100 le 14/07/2026 ; 500 le 19/07/2026 ; 580 le 23/07/2026","tare":212.1667,"sg":1.011,"cartons":[{"nom":"Carton 1","poids":[552,547,550,552,550,null,549,550,550,549,549,550]},{"nom":"Carton 2","poids":[551,550,551,551,549,551,549,547,544,553,552,555]}],"eau":{"date":"2026-11-30","pleine":549.5,"vide":211,"eau":545},"obs":"Carton 2, n° 9 (544 g) : légèrement sous le niveau nominal, largement au-dessus du niveau limite. Les autres au-dessus. Carton 1, bouteille n° 6 : poids non relevé. 23 pesées exploitées."},{"id":"cr-stock-M260729","type":"stock","biere":"M","nom":"IPA « M »","lot":"M260729","date":"2026-11-29","datePesee":"2026-11-29","dateSg":"2026-11-30","produites":1109,"tirages":"225 le 06/08/2026 ; 884 le 01/09/2026","tare":212.1667,"sg":1.007,"cartons":[{"nom":"Carton 1","poids":[547,549,549,547,547,547,547,551,548,549,550,548]},{"nom":"Carton 2","poids":[549,549,550,548,551,550,549,550,548,550,549,549]}],"eau":{"date":"2026-11-30","pleine":549,"vide":213,"eau":545},"obs":"Aucune bouteille signalée sous le niveau nominal."},{"id":"cr-stock-P260807","type":"stock","biere":"P","nom":"IPA « P »","lot":"P260807","date":"2026-11-29","datePesee":"2026-11-29","dateSg":"2026-11-30","produites":580,"tirages":"200 le 08/09/2026 ; 380 le 20/09/2026","tare":215.25,"sg":1.01,"cartons":[{"nom":"Carton 1","poids":[552,549,551,552,551,552,555,552,551,551,552,550]},{"nom":"Carton 2","poids":[552,550,551,549,550,550,550,551,551,552,549,550]}],"eau":{"date":"2026-11-30","pleine":552,"vide":216,"eau":548},"obs":"Aucune bouteille signalée sous le niveau nominal."},{"id":"cr-stock-H260830","type":"stock","biere":"H","nom":"Hazy (H)","lot":"H260830","date":"2026-11-29","datePesee":"2026-11-29","dateSg":"2026-11-30","produites":684,"tirages":"684 le 20/09/2026","tare":215.25,"sg":1.014,"cartons":[{"nom":"Carton 1","poids":[551,545,551,550,552,550,552,552,549,553,549,551]},{"nom":"Carton 2","poids":[551,551,552,551,553,553,552,551,552,552,552,550]}],"eau":{"date":"2026-11-30","pleine":551,"vide":214,"eau":546},"obs":"Carton 1, n° 2 (545 g) : légèrement sous le niveau nominal, largement au-dessus du niveau limite. Les autres au-dessus."},{"id":"cr-stock-260901","type":"stock","biere":"T","nom":"Triple (T)","lot":"260901","date":"2026-11-29","datePesee":"2026-11-29","dateSg":"2026-11-30","produites":788,"tirages":"788 le 18/09/2026","tare":215.25,"sg":1.017,"cartons":[{"nom":"Carton 1","poids":[555,546,552,551,552,550,552,555,552,553,549,551]},{"nom":"Carton 2","poids":[554,554,554,553,552,552,552,555,554,553,553,555]}],"eau":{"date":"2026-11-30","pleine":553,"vide":215,"eau":546},"obs":"Carton 1, n° 2 (546 g) : légèrement sous le niveau nominal. Carton 1, n° 10 (549 g) : légèrement au-dessus. Les autres au-dessus. Carton 1 : une valeur relevée en trop (551 g), non retenue."},{"id":"cr-stock-N261002","type":"stock","biere":"N","nom":"NEIPA (N)","lot":"N261002","date":"2026-11-29","datePesee":"2026-11-29","dateSg":"2026-11-30","produites":266,"tirages":"50 le 16/10/2026 ; 216 le 27/10/2026","tare":215.25,"sg":1.009,"cartons":[{"nom":"Carton 1","poids":[552,552,553,551,548,552,551,552,550,551,550,550]},{"nom":"Carton 2","poids":[553,552,552,555,551,551,555,553,553,552,553,553]}],"eau":{"date":"2026-11-30","pleine":552,"vide":214,"eau":547},"obs":"Aucune bouteille signalée sous le niveau nominal."},{"id":"cr-stock-K261007","type":"stock","biere":"K","nom":"Ankylosaure (K)","lot":"K261007","date":"2026-11-29","datePesee":"2026-11-29","dateSg":"2026-11-30","produites":940,"tirages":"940 le 20/10/2026","tare":215.25,"sg":1.011,"cartons":[{"nom":"Carton 1","poids":[549,550,545,551,555,550,547,550,550,549,545,550]},{"nom":"Carton 2","poids":[550,548,550,549,549,552,552,549,547,549,550,548]}],"eau":{"date":"2026-11-30","pleine":548,"vide":215,"eau":545},"obs":"Carton 1, n° 3 et n° 11 (545 g) : légèrement au-dessus du niveau nominal. Aucune bouteille signalée en dessous."},{"id":"cr-stock-R261013","type":"stock","biere":"R","nom":"Tyra (R)","lot":"R261013","date":"2026-11-29","datePesee":"2026-11-29","dateSg":"2026-11-30","produites":978,"tirages":"978 le 18/10/2026","tare":215.25,"sg":1.018,"cartons":[{"nom":"Carton 1","poids":[549,557,552,552,555,556,554,555,555,554,554,549]},{"nom":"Carton 2","poids":[554,553,548,555,553,557,557,551,554,554,549,549]}],"eau":{"date":"2026-11-30","pleine":554,"vide":216,"eau":547},"obs":"Carton 1, n° 1 et carton 2, n° 12 (549 g) : au niveau nominal. Carton 2, n° 3 (548 g) : un peu en dessous. Les autres au-dessus."},{"id":"cr-stock-C261019","type":"stock","biere":"C","nom":"Bière de Noël (C)","lot":"C261019","date":"2026-11-29","datePesee":"2026-11-29","dateSg":"2026-11-30","produites":602,"tirages":"602 le 19/11/2026","tare":215.25,"sg":1.011,"cartons":[{"nom":"Carton 1","poids":[552,552,551,553,552,550,551,548,549,552,548,553]},{"nom":"Carton 2","poids":[552,551,550,552,551,551,551,551,550,551,549,550]}],"eau":{"date":"2026-11-30","pleine":551,"vide":217,"eau":547},"obs":"Aucune bouteille signalée sous le niveau nominal."},{"id":"cr-stock-S261119","type":"stock","biere":"S","nom":"Stout (S)","lot":"S261119","date":"2026-11-29","datePesee":"2026-11-29","dateSg":"2026-11-30","produites":324,"tirages":"324 le 21/11/2026","tare":215.25,"sg":1.013,"cartons":[{"nom":"Carton 1","poids":[550,549,553,553,552,550,550,550,549,553,551,552]},{"nom":"Carton 2","poids":[553,550,552,552,548,551,549,552,550,553,552,550]}],"eau":{"date":"2026-11-30","pleine":552,"vide":215,"eau":548},"obs":"Aucune bouteille signalée sous le niveau nominal."},{"id":"cr-A261130-20261201","type":"tirage","biere":"A","nom":"IPA « A »","lot":"A261130","date":"2026-12-01","datePesee":"","produites":450,"operateur":"","tare":216,"sg":1.016,"balanceOk":"","densiOk":"","ecartees":null,"demarrage":[553,553,551,551,552,554,554,554,null,552,null,553],"cartons":[{"nom":"Premier","poids":[553,552,553,553,554,554,552,554,553,551,551,553]},{"nom":"Milieu","poids":[553,552,549,552,552,555,551,550,552,553,551,551]},{"nom":"Dernier","poids":[554,554,552,553,554,554,552,550,553,553,555,552]}],"obs":"Démarrage : pesées n° 9 et n° 11 non stabilisées, le premier carton a été repesé en entier. Carton du milieu, bouteille n° 1 : 553 g à confirmer."},{"id":"cr-A261130-20261202","type":"tirage","biere":"A","nom":"IPA « A »","lot":"A261130","date":"2026-12-02","datePesee":"2026-12-02","dateSg":"2026-12-01","produites":null,"operateur":"","tare":216,"sg":1.016,"balanceOk":"","densiOk":"","ecartees":null,"demarrage":[],"cartons":[{"nom":"Premier","poids":[552,553,553,554,552,553,551,553,554,552,553,554]},{"nom":"Milieu","poids":[553,553,550,553,552,554,552,551,552,554,552,553]},{"nom":"Dernier","poids":[554,553,552,554,553,552,553,551,553,552,554,553]}],"obs":"Suite du tirage du 01/12/2026."}];}
 
