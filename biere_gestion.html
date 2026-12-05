@@ -299,7 +299,7 @@ body{font-family:'Inter',sans-serif;background:var(--dark);color:var(--text);min
 <!-- CONFIG -->
 <div class="content" id="tab-config">
   <div class="section-title">⚙️ Configuration</div>
-  <div style="font-size:11px;color:var(--text-muted);margin:-8px 0 12px">Version du 04/12/2026 (c) · données en ligne compressées</div>
+  <div style="font-size:11px;color:var(--text-muted);margin:-8px 0 12px">Version du 05/12/2026 (f) · imports des lots 2024-2026, nettoyage des lots épuisés</div>
   <div class="card">
     <div class="card-title">💾 Sauvegarde des données</div>
     <div id="derniere-sauvegarde" style="font-size:12px;margin-bottom:10px"></div>
@@ -414,12 +414,31 @@ body{font-family:'Inter',sans-serif;background:var(--dark);color:var(--text);min
   </div>
 </div>
 
+<!-- MODAL NETTOYAGE DES LOTS ÉPUISÉS -->
+<div class="modal-overlay" id="modal-nettoyage">
+  <div class="modal">
+    <button class="modal-close" onclick="closeModal('modal-nettoyage')">✕</button>
+    <div class="modal-title">🧹 Nettoyer les lots épuisés</div>
+    <div id="nettoyage-contenu"></div>
+  </div>
+</div>
 <!-- MODAL IMPORT BULLETIN -->
 <div class="modal-overlay" id="modal-import">
   <div class="modal">
     <button class="modal-close" onclick="closeModal('modal-import')">✕</button>
     <div class="modal-title">📥 Importer (bulletin ou livraison)</div>
     <p style="font-size:12px;color:var(--text-muted);margin-bottom:10px">Colle le code que Claude t'a préparé à partir d'un scan (bulletin d'analyse OU bon de livraison/facture). Ça ajoute les matières et/ou complète les stocks.</p>
+    <div style="background:var(--dark2);border-radius:8px;padding:10px;margin-bottom:10px">
+      <div style="font-size:12px;color:var(--text-muted);margin-bottom:6px">Lots des factures 2024-2026 (Brewpark, Bière Appro, Yakima, Sogebul) absents de l'appli, créés <b>sans quantité</b> (n° de lot, prix, date) :</div>
+      <div style="display:flex;flex-wrap:wrap;gap:6px">
+        <button type="button" class="btn btn-secondary btn-sm" style="flex:1 1 30%;margin:0" onclick="chargerImportPret('malts')">Malts</button>
+        <button type="button" class="btn btn-secondary btn-sm" style="flex:1 1 30%;margin:0" onclick="chargerImportPret('flocons')">Flocons</button>
+        <button type="button" class="btn btn-secondary btn-sm" style="flex:1 1 30%;margin:0" onclick="chargerImportPret('houblons')">Houblons</button>
+        <button type="button" class="btn btn-secondary btn-sm" style="flex:1 1 30%;margin:0" onclick="chargerImportPret('levures')">Levures</button>
+        <button type="button" class="btn btn-secondary btn-sm" style="flex:1 1 30%;margin:0" onclick="chargerImportPret('epices')">Épices</button>
+        <button type="button" class="btn btn-secondary btn-sm" style="flex:1 1 30%;margin:0" onclick="chargerImportPret('sucres')">Sucres</button>
+      </div>
+    </div>
     <div class="form-group">
       <textarea class="form-input" id="import-text" rows="8" placeholder='Colle le code ici...' style="resize:vertical;font-family:monospace;font-size:12px"></textarea>
     </div>
@@ -2354,16 +2373,28 @@ function coutRecette(r,facteur=1){
   });
   return total;
 }
+// Lots du plus récent au plus ancien, d'après la date de réception ; les lots sans date viennent à la fin
+function lotDateIso(l){
+  const d=(l&&l.date)||'';
+  let m=/^(\d{4})-(\d{2})-(\d{2})/.exec(d);if(m)return m[1]+'-'+m[2]+'-'+m[3];
+  m=/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(d);if(m)return m[3]+'-'+m[2].padStart(2,'0')+'-'+m[1].padStart(2,'0');
+  return '';
+}
+function lotsTries(lots){
+  return (lots||[]).map((l,i)=>({l,i,d:lotDateIso(l)})).sort((a,b)=>a.d===b.d?a.i-b.i:(!a.d?1:(!b.d?-1:(a.d<b.d?1:-1))));
+}
+function lotDateCourte(l){const d=lotDateIso(l);return d?d.slice(5,7)+'/'+d.slice(2,4):'';}
 // Options des lots en stock d'un ingrédient (par code) — pour choisir le lot au brassin
 function optionsLots(code,selectedLot){
   const info=matParCode(code);
   if(!info)return '<option value="">— ingrédient inconnu —</option>';
   const lots=info.mat.lots||[];
   if(!lots.length)return '<option value="">— aucun lot en stock —</option>';
-  const opt=l=>`<option value="${l.id}"${l.id===selectedLot?' selected':''}>${l.lot||'(sans n°)'} · ${l.stock||0}${info.mat.unite||''}</option>`;
+  const opt=l=>`<option value="${l.id}"${l.id===selectedLot?' selected':''}>${l.lot||'(sans n°)'}${lotDateCourte(l)?' · reçu '+lotDateCourte(l):''} · ${l.stock||0}${info.mat.unite||''}</option>`;
   let opts='<option value="">— choisir lot —</option>';
-  opts+=lots.filter(l=>!l.archive).map(opt).join('');
-  const arch=lots.filter(l=>l.archive);
+  const tries=lotsTries(lots).map(x=>x.l);
+  opts+=tries.filter(l=>!l.archive).map(opt).join('');
+  const arch=tries.filter(l=>l.archive);
   if(arch.length)opts+=`<optgroup label="📦 Archivés">${arch.map(opt).join('')}</optgroup>`;
   return opts;
 }
@@ -2915,6 +2946,69 @@ function prixIngredient(m){
   return m.prix!=null?m.prix:null;
 }
 
+// ----- Nettoyage des lots épuisés -----
+// Lot épuisé = stock à 0. Retiré si aucun brassin ne l'utilise, archivé (masqué mais conservé) sinon.
+// Les lots à stock négatif ne sont jamais touchés : ils attendent l'inventaire.
+function lotsEpuises(){
+  const parId=new Set(),parTexte=new Set();
+  (state.brassins||[]).forEach(b=>(b.ingredients||[]).forEach(g=>{
+    if(g.lotId)parId.add(g.lotId);
+    if(g.lot&&g.code)parTexte.add(String(g.code).toUpperCase()+'|'+g.lot);
+  }));
+  const liste=[];let negatifs=0;
+  MAT_CATS.forEach(c=>{(state.matieres[c.k]||[]).forEach(m=>{(m.lots||[]).forEach(l=>{
+    const q=parseFloat(l.stock)||0;
+    if(q<-1e-9){negatifs++;return;}
+    if(q>1e-9)return;
+    const utilise=parId.has(l.id)||!!(l.lot&&m.code&&parTexte.has(String(m.code).toUpperCase()+'|'+l.lot));
+    if(utilise&&l.archive)return; // déjà archivé : rien à faire
+    liste.push({cat:c.k,catLabel:c.l,matId:m.id,mat:(m.code?m.code+' · ':'')+m.nom,lotId:l.id,lot:l.lot||'(sans n°)',recu:lotDateCourte(l),action:utilise?'archiver':'retirer'});
+  });});});
+  return {liste,negatifs};
+}
+function openNettoyage(){
+  const {liste,negatifs}=lotsEpuises();
+  const el=document.getElementById('nettoyage-contenu');
+  const noteNeg=negatifs?`<div style="font-size:12px;color:var(--text-muted);margin-top:10px">${negatifs} lot(s) ont un stock négatif : ils ne sont pas touchés. Fais d'abord ton inventaire.</div>`:'';
+  if(!liste.length){
+    el.innerHTML='<div class="alert alert-green" style="font-size:13px">Aucun lot épuisé à nettoyer.</div>'+noteNeg;
+    document.getElementById('modal-nettoyage').classList.add('open');return;
+  }
+  const bloc=(action,titre,texte)=>{
+    const l=liste.filter(x=>x.action===action);if(!l.length)return '';
+    let h=`<div style="margin-top:14px;font-weight:700;color:var(--amber-light)">${titre} : ${l.length} lot(s)</div>
+      <div style="font-size:12px;color:var(--text-muted);margin:2px 0 6px">${texte} <a href="#" onclick="nettoyageCocher('${action}',true);return false" style="color:var(--amber-light)">tout cocher</a> · <a href="#" onclick="nettoyageCocher('${action}',false);return false" style="color:var(--amber-light)">tout décocher</a></div>`;
+    let cat='';
+    l.forEach(x=>{
+      if(x.catLabel!==cat){cat=x.catLabel;h+=`<div style="font-size:11px;letter-spacing:1px;text-transform:uppercase;color:var(--text-muted);margin:8px 0 2px">${crEsc(cat)}</div>`;}
+      h+=`<label style="display:flex;gap:8px;align-items:flex-start;padding:5px 0;font-size:13px;border-bottom:1px solid var(--border)"><input type="checkbox" class="net-case" data-action="${action}" data-lot="${crEsc(x.lotId)}" checked style="margin-top:3px;flex:0 0 auto"><span><b>${crEsc(x.lot)}</b>${x.recu?' · reçu '+x.recu:''}<br><span style="color:var(--text-muted);font-size:12px">${crEsc(x.mat)}</span></span></label>`;
+    });
+    return h;
+  };
+  el.innerHTML=`<p style="font-size:13px;margin-bottom:4px">Lots dont le stock est à <b>0</b>. Décoche ceux que tu veux garder, par exemple un lot que tu dois encore choisir dans un brassin.</p>
+    ${bloc('retirer','🗑 À retirer',"Aucun brassin ne les utilise : ils seront supprimés.")}
+    ${bloc('archiver','📦 À archiver',"Un brassin les utilise : ils restent dans les données, masqués de la liste.")}
+    ${noteNeg}
+    <button class="btn btn-secondary" style="width:100%;margin:14px 0 8px" onclick="exporterSauvegarde()">💾 Télécharger une sauvegarde d'abord</button>
+    <button class="btn btn-primary" style="width:100%;margin:0" onclick="confirmerNettoyage()">🧹 Nettoyer les lots cochés</button>`;
+  document.getElementById('modal-nettoyage').classList.add('open');
+}
+function nettoyageCocher(action,etat){document.querySelectorAll('#nettoyage-contenu .net-case[data-action="'+action+'"]').forEach(c=>{c.checked=etat;});}
+function confirmerNettoyage(){
+  const coches=new Set([...document.querySelectorAll('#nettoyage-contenu .net-case')].filter(c=>c.checked).map(c=>c.dataset.lot));
+  // Recalcul au moment d'agir : les données ont pu changer depuis l'ouverture de la fenêtre
+  const aFaire=lotsEpuises().liste.filter(x=>coches.has(x.lotId));
+  const nR=aFaire.filter(x=>x.action==='retirer').length,nA=aFaire.length-nR;
+  if(!aFaire.length){alert('Aucun lot coché.');return;}
+  if(!confirm(`Retirer ${nR} lot(s) et archiver ${nA} lot(s) ?\n\nUn lot retiré ne se récupère que par une sauvegarde.`))return;
+  aFaire.forEach(x=>{
+    const m=(state.matieres[x.cat]||[]).find(y=>y.id===x.matId);if(!m)return;
+    if(x.action==='retirer')m.lots=(m.lots||[]).filter(l=>l.id!==x.lotId);
+    else{const l=(m.lots||[]).find(y=>y.id===x.lotId);if(l)l.archive=true;}
+  });
+  save();closeModal('modal-nettoyage');renderMatieres();
+  alert(`✅ ${nR} lot(s) retiré(s), ${nA} lot(s) archivé(s).`);
+}
 function reinitStocks(){
   if(!confirm('🔄 Vider TOUS les lots (stocks, prix, analyses) de TOUTES les matières ?\n\nLes ingrédients et leurs codes sont conservés. Tu pourras réimporter proprement.'))return;
   let nb=0;
@@ -2933,7 +3027,8 @@ function renderMatieres(){
     <button class="btn btn-primary" style="flex:1;margin:0" onclick="openImportModal()">📥 Importer (bulletin / livraison)</button>
     <button class="btn btn-secondary" style="flex:0 0 auto;margin:0;color:var(--red-light)" onclick="reinitStocks()" title="Vider les lots">🔄 Vider stocks</button>
   </div>
-  <button class="btn btn-secondary btn-sm" style="width:100%;margin:0 0 12px" onclick="voirLotsArchives=!voirLotsArchives;renderMatieres()">${voirLotsArchives?'🙈 Masquer les lots archivés':'📦 Afficher les lots archivés'}</button>`;
+  <button class="btn btn-secondary btn-sm" style="width:100%;margin:0 0 12px" onclick="voirLotsArchives=!voirLotsArchives;renderMatieres()">${voirLotsArchives?'🙈 Masquer les lots archivés':'📦 Afficher les lots archivés'}</button>
+  <button class="btn btn-secondary btn-sm" style="width:100%;margin:0 0 12px" onclick="openNettoyage()">🧹 Nettoyer les lots épuisés</button>`;
   const ligneMatiere=(cat,m)=>{
     const stockTot=stockIngredient(m);
     const unite=m.unite||'';
@@ -2949,7 +3044,7 @@ function renderMatieres(){
     if(prix!=null)sub.push(`💰 ${prix.toFixed(2)}€/${unite}`);
     if(nbActifs)sub.push(`${nbActifs} lot(s)`);
     if(nbArch)sub.push(`📦 ${nbArch} archivé(s)`);
-    const lotsVisibles=voirLotsArchives?lots:lots.filter(l=>!l.archive);
+    const lotsVisibles=lotsTries(voirLotsArchives?lots:lots.filter(l=>!l.archive)).map(x=>x.l);
     const lotsHtml=lotsVisibles.map(l=>{
       let linfo=l.lot?l.lot:'(sans n°)';
       if(cat.k==='houblons'&&l.analyse&&l.analyse.alpha)linfo+=` · α ${l.analyse.alpha}%`;
@@ -3031,7 +3126,7 @@ function renderLotsLignes(){
     </div>`;
   };
   const actifs=[],archives=[];
-  matLotsTemp.forEach((l,i)=>(l.archive?archives:actifs).push(carte(l,i)));
+  lotsTries(matLotsTemp).forEach(x=>(x.l.archive?archives:actifs).push(carte(x.l,x.i)));
   let html=actifs.join('')||'<div style="color:var(--text-muted);font-size:12px;margin-bottom:6px">Aucun lot actif.</div>';
   if(archives.length){
     html+=`<button type="button" class="btn btn-secondary btn-sm" style="width:100%;margin:4px 0 8px" onclick="matVoirLotsArch=!matVoirLotsArch;renderLotsLignes()">${matVoirLotsArch?'▲ Masquer':'▼ Afficher'} les lots archivés (${archives.length})</button>`;
@@ -3110,6 +3205,9 @@ function deleteMatiere(){
 // Format attendu (JSON) préparé par Claude, ex :
 // {"type":"houblon","items":[{"nom":"Cascade","lot":"L2024-045","analyse":{"alpha":5.5,"myrcene":45,...}}]}
 let importParsed=null;
+// Codes préparés le 05/12/2026 à partir des factures Brewpark, Bière Appro, Yakima et Sogebul (à retirer une fois importés)
+const IMPORTS_PRETS={"malts":"{\"type\":\"malts\",\"dates\":true,\"items\":[{\"code\":\"M1\",\"nom\":\"PALE ALE\",\"lot\":\"5716.1\",\"prix\":1.128,\"date\":\"2024-02-21\"},{\"code\":\"M1\",\"nom\":\"PALE ALE\",\"lot\":\"9050.9\",\"prix\":1.128,\"date\":\"2024-02-21\"},{\"code\":\"M1\",\"nom\":\"PALE ALE\",\"lot\":\"9678.2\",\"prix\":1.128,\"date\":\"2024-04-22\"},{\"code\":\"M1\",\"nom\":\"PALE ALE\",\"lot\":\"10894.6\",\"prix\":1.128,\"date\":\"2024-05-27\"},{\"code\":\"M1\",\"nom\":\"PALE ALE\",\"lot\":\"11317.5\",\"prix\":1.128,\"date\":\"2024-07-16\"},{\"code\":\"M1\",\"nom\":\"PALE ALE\",\"lot\":\"11281.7\",\"prix\":1.128,\"date\":\"2024-07-16\"},{\"code\":\"M1\",\"nom\":\"PALE ALE\",\"lot\":\"12634.2\",\"prix\":1.128,\"date\":\"2024-08-23\"},{\"code\":\"M1\",\"nom\":\"PALE ALE\",\"lot\":\"15895.10\",\"prix\":1.128,\"date\":\"2024-12-02\"},{\"code\":\"M1\",\"nom\":\"PALE ALE\",\"lot\":\"16372.3\",\"prix\":1.128,\"date\":\"2024-12-02\"},{\"code\":\"M1\",\"nom\":\"PALE ALE\",\"lot\":\"16374.4\",\"prix\":1.128,\"date\":\"2024-12-02\"},{\"code\":\"M1\",\"nom\":\"PALE ALE\",\"lot\":\"21172.4\",\"prix\":1.134,\"date\":\"2025-05-19\"},{\"code\":\"M1\",\"nom\":\"PALE ALE\",\"lot\":\"23429.8\",\"prix\":1.134,\"date\":\"2025-11-04\"},{\"code\":\"M1\",\"lot\":\"23828.3\",\"prix\":1.134,\"date\":\"2025-11-04\",\"existant\":true},{\"code\":\"M2\",\"nom\":\"PILSNER\",\"lot\":\"8110.8\",\"prix\":1.066,\"date\":\"2024-02-21\"},{\"code\":\"M2\",\"nom\":\"PILSNER\",\"lot\":\"10156.5\",\"prix\":1.066,\"date\":\"2024-04-22\"},{\"code\":\"M2\",\"nom\":\"PILSNER\",\"lot\":\"10413.6\",\"prix\":1.066,\"date\":\"2024-04-22\"},{\"code\":\"M2\",\"nom\":\"PILSNER\",\"lot\":\"10538.4\",\"prix\":1.066,\"date\":\"2024-05-27\"},{\"code\":\"M2\",\"nom\":\"PILSNER\",\"lot\":\"10894.5\",\"prix\":1.066,\"date\":\"2024-05-27\"},{\"code\":\"M2\",\"nom\":\"PILSNER\",\"lot\":\"12634.3\",\"prix\":1.066,\"date\":\"2024-07-16\"},{\"code\":\"M2\",\"nom\":\"PILSNER\",\"lot\":\"13265.5\",\"prix\":1.066,\"date\":\"2024-08-23\"},{\"code\":\"M2\",\"nom\":\"PILSNER\",\"lot\":\"13080.2\",\"prix\":1.066,\"date\":\"2024-08-23\"},{\"code\":\"M2\",\"nom\":\"PILSNER\",\"lot\":\"13599.4\",\"prix\":1.066,\"date\":\"2024-08-23\"},{\"code\":\"M2\",\"nom\":\"PILSNER\",\"lot\":\"16152.5\",\"prix\":1.066,\"date\":\"2024-12-02\"},{\"code\":\"M2\",\"nom\":\"PILSNER\",\"lot\":\"20965.1\",\"prix\":1.062,\"date\":\"2025-05-19\"},{\"code\":\"M2\",\"nom\":\"PILSNER\",\"lot\":\"21497.3\",\"prix\":1.062,\"date\":\"2025-05-19\"},{\"code\":\"M2\",\"nom\":\"PILSNER\",\"lot\":\"25968.6\",\"prix\":1.062,\"date\":\"2025-11-04\"},{\"code\":\"M3\",\"lot\":\"3296-01724-137\",\"prix\":1.348,\"date\":\"2024-04-22\",\"existant\":true},{\"code\":\"M3\",\"nom\":\"VIENNA\",\"lot\":\"3296-06525-157\",\"prix\":1.216,\"date\":\"2025-05-19\"},{\"code\":\"M4\",\"nom\":\"MUNICH\",\"lot\":\"10238.7\",\"prix\":1.132,\"date\":\"2024-07-16\"},{\"code\":\"M4\",\"nom\":\"MUNICH\",\"lot\":\"15177.6\",\"prix\":1.132,\"date\":\"2024-12-02\"},{\"code\":\"M5\",\"nom\":\"CARA MUNICH\",\"lot\":\"4867-20923-93\",\"prix\":2.126,\"date\":\"2024-07-25\"},{\"code\":\"M6\",\"nom\":\"CARA HELL\",\"lot\":\"4826-00824-117\",\"prix\":2.076,\"date\":\"2024-07-25\"},{\"code\":\"M6\",\"nom\":\"CARA HELL\",\"lot\":\"4826-05224-142\",\"prix\":2.076,\"date\":\"2024-12-02\"},{\"code\":\"M6\",\"nom\":\"CARA HELL\",\"lot\":\"4826-33324-176\",\"prix\":1.818,\"date\":\"2025-05-19\"},{\"code\":\"M7\",\"nom\":\"CARA PILS\",\"lot\":\"4837-31923-120\",\"prix\":2.066,\"date\":\"2024-05-27\"},{\"code\":\"M7\",\"nom\":\"CARA PILS\",\"lot\":\"4837-02125-172\",\"prix\":1.812,\"date\":\"2025-05-19\"},{\"code\":\"M7\",\"nom\":\"CARA PILS\",\"lot\":\"4837-02125-173\",\"prix\":1.812,\"date\":\"2025-05-19\"},{\"code\":\"M9\",\"nom\":\"CARA MD\",\"lot\":\"6955.4\",\"prix\":1.25,\"date\":\"2024-02-21\"},{\"code\":\"M9\",\"nom\":\"CARA MD\",\"lot\":\"10156.2\",\"prix\":1.25,\"date\":\"2024-07-25\"},{\"code\":\"M9\",\"lot\":\"16304.1\",\"prix\":1.25,\"date\":\"2024-12-02\",\"existant\":true},{\"code\":\"M13\",\"lot\":\"10156.1\",\"prix\":1.27,\"date\":\"2024-07-25\",\"existant\":true},{\"code\":\"M13\",\"lot\":\"18393.5\",\"prix\":0.858,\"date\":\"2025-05-19\",\"existant\":true},{\"code\":\"M15\",\"nom\":\"RED X\",\"lot\":\"3271-28124-211\",\"prix\":0.972,\"date\":\"2024-12-02\"},{\"code\":\"M15\",\"lot\":\"3271-28125-222\",\"prix\":0.886,\"date\":\"2025-11-04\",\"existant\":true},{\"code\":\"M25\",\"nom\":\"BLE\",\"lot\":\"3180-33123-95\",\"prix\":1.292,\"date\":\"2024-02-21\"},{\"code\":\"M25\",\"nom\":\"BLE\",\"lot\":\"3180-01524-132\",\"prix\":1.292,\"date\":\"2024-05-27\"},{\"code\":\"M25\",\"nom\":\"BLE\",\"lot\":\"3180-03824-142\",\"prix\":1.292,\"date\":\"2024-07-25\"},{\"code\":\"M25\",\"nom\":\"BLE\",\"lot\":\"3180-03824-143\",\"prix\":1.292,\"date\":\"2024-12-02\"},{\"code\":\"M25\",\"nom\":\"BLE\",\"lot\":\"3180-04724-84\",\"prix\":1.076,\"date\":\"2025-05-19\"}]}","flocons":"{\"type\":\"flocons\",\"dates\":true,\"items\":[{\"code\":\"F1\",\"nom\":\"ORGE\",\"lot\":\"17624\",\"prix\":1.398,\"date\":\"2024-07-25\"},{\"code\":\"F2\",\"nom\":\"AVOINE\",\"lot\":\"09424\",\"prix\":1.588,\"date\":\"2024-04-22\"},{\"code\":\"F2\",\"nom\":\"AVOINE\",\"lot\":\"17824\",\"prix\":1.588,\"date\":\"2024-07-16\"},{\"code\":\"F2\",\"nom\":\"AVOINE\",\"lot\":\"26024\",\"prix\":1.588,\"date\":\"2024-12-02\"},{\"code\":\"F2\",\"nom\":\"AVOINE\",\"lot\":\"11825\",\"prix\":1.588,\"date\":\"2025-05-19\"},{\"code\":\"F3\",\"nom\":\"BLE/FROMENT\",\"lot\":\"12124\",\"prix\":1.378,\"date\":\"2024-07-25\"},{\"code\":\"F3\",\"nom\":\"BLE/FROMENT\",\"lot\":\"25624UP2\",\"prix\":1.378,\"date\":\"2024-12-02\"},{\"code\":\"F4\",\"nom\":\"SEIGLE\",\"lot\":\"17624\",\"prix\":1.258,\"date\":\"2024-07-25\"},{\"code\":\"F4\",\"nom\":\"SEIGLE\",\"lot\":\"27625-UP\",\"prix\":1.258,\"date\":\"2025-11-04\"}]}","houblons":"{\"type\":\"houblons\",\"dates\":true,\"items\":[{\"code\":\"H1\",\"nom\":\"Amarillo\",\"lot\":\"P91-IUVG18231\",\"prix\":33.9,\"analyse\":{\"alpha\":8.7},\"date\":\"2024-02-20\"},{\"code\":\"H1\",\"nom\":\"Amarillo\",\"lot\":\"P91-IUVG18232\",\"prix\":35.9,\"analyse\":{\"alpha\":7.7},\"date\":\"2024-04-19\"},{\"code\":\"H1\",\"nom\":\"Amarillo\",\"lot\":\"P91-IUVG18463\",\"prix\":35.9,\"analyse\":{\"alpha\":8.5},\"date\":\"2024-06-26\"},{\"code\":\"H1\",\"nom\":\"Amarillo\",\"lot\":\"VG1-2305\",\"prix\":29.98,\"analyse\":{\"alpha\":7.4},\"date\":\"2025-01-30\"},{\"code\":\"H2\",\"nom\":\"citra\",\"lot\":\"P92-IUCIT8077\",\"prix\":36.9,\"analyse\":{\"alpha\":12.8},\"date\":\"2024-02-20\"},{\"code\":\"H2\",\"nom\":\"citra\",\"lot\":\"P92-IUCIT8099\",\"prix\":36.9,\"analyse\":{\"alpha\":13.6},\"date\":\"2024-04-19\"},{\"code\":\"H4\",\"nom\":\"cascade\",\"lot\":\"P92-IUCAS3103\",\"prix\":23.9,\"analyse\":{\"alpha\":6.3},\"date\":\"2025-01-30\"},{\"code\":\"H4\",\"nom\":\"cascade\",\"lot\":\"P92-JUCAS4194\",\"prix\":21.17,\"analyse\":{\"alpha\":9.0},\"date\":\"2025-05-15\"},{\"code\":\"H6\",\"nom\":\"Centennial\",\"lot\":\"P91-IUCEN8044\",\"prix\":29.9,\"analyse\":{\"alpha\":8.6},\"date\":\"2024-04-19\"},{\"code\":\"H6\",\"nom\":\"Centennial\",\"lot\":\"PC1-JUCEN2049\",\"prix\":51.36,\"analyse\":{\"alpha\":21.3},\"date\":\"2025-05-15\"},{\"code\":\"H7\",\"nom\":\"East kent golding\",\"lot\":\"90-23-314/GBX\",\"prix\":18.9,\"analyse\":{\"alpha\":7.0},\"date\":\"2024-07-24\"},{\"code\":\"H8\",\"nom\":\"Brewers Gold\",\"lot\":\"VA 23-158\",\"prix\":11.84,\"analyse\":{\"alpha\":6.0},\"date\":\"2024-07-24\"},{\"code\":\"H8\",\"lot\":\"0212 (2023)\",\"prix\":14.1,\"analyse\":{\"alpha\":5.2},\"date\":\"2024-12-02\",\"existant\":true},{\"code\":\"H9\",\"nom\":\"Perle\",\"lot\":\"11009 (2023)\",\"prix\":11.6,\"analyse\":{\"alpha\":5.9},\"date\":\"2024-12-02\"},{\"code\":\"H11\",\"lot\":\"X/07/0010\",\"prix\":17.9,\"analyse\":{\"alpha\":5.3},\"date\":\"2024-06-26\",\"existant\":true},{\"code\":\"H11\",\"lot\":\"0193 (2023)\",\"prix\":17.8,\"analyse\":{\"alpha\":2.9},\"date\":\"2024-12-02\",\"existant\":true},{\"code\":\"H12\",\"nom\":\"Strata\",\"lot\":\"5STT-250-005\",\"prix\":29.9,\"analyse\":{\"alpha\":14.7},\"date\":\"2026-09-15\",\"aVerifier\":true},{\"code\":\"H12\",\"nom\":\"Strata\",\"lot\":\"5STT-207-318P11\",\"prix\":29.9,\"analyse\":{\"alpha\":13.5},\"date\":\"2026-09-15\",\"aVerifier\":true},{\"code\":\"H12\",\"nom\":\"Strata\",\"lot\":\"5STT-297-0018P11\",\"prix\":29.9,\"analyse\":{\"alpha\":13.0},\"date\":\"2026-09-15\",\"aVerifier\":true},{\"code\":\"H13\",\"nom\":\"Pop\",\"lot\":\"PC1-KUBIO3129\",\"prix\":89.9,\"analyse\":{\"alpha\":23.1},\"date\":\"2026-09-15\"},{\"code\":\"H14\",\"nom\":\"El Dorado\",\"lot\":\"P91-IUELD3205\",\"prix\":29.9,\"analyse\":{\"alpha\":13.4},\"date\":\"2024-04-19\"},{\"code\":\"H14\",\"nom\":\"El Dorado\",\"lot\":\"PEO1827\",\"prix\":30.9,\"analyse\":{\"alpha\":12.0},\"date\":\"2025-03-10\"},{\"code\":\"H14\",\"lot\":\"P92-JUELD4302\",\"prix\":25.8,\"analyse\":{\"alpha\":16.1},\"date\":\"2025-05-15\",\"existant\":true},{\"code\":\"H15\",\"nom\":\"Simcoe\",\"lot\":\"P91-JUSIM9076\",\"prix\":34.9,\"analyse\":{\"alpha\":13.5},\"date\":\"2025-01-30\"},{\"code\":\"H15\",\"lot\":\"P91-IUSIM8076\",\"prix\":26.03,\"analyse\":{\"alpha\":14.4},\"date\":\"2025-05-15\",\"existant\":true},{\"code\":\"H16\",\"nom\":\"Galaxy\",\"lot\":\"TVY11\",\"prix\":41.9,\"analyse\":{\"alpha\":17.9},\"date\":\"2024-02-20\"},{\"code\":\"H16\",\"nom\":\"Galaxy\",\"lot\":\"VZ-82\",\"prix\":39.9,\"analyse\":{\"alpha\":17.2},\"date\":\"2025-03-10\"},{\"code\":\"H16\",\"nom\":\"Galaxy\",\"lot\":\"VZ-88\",\"prix\":39.9,\"analyse\":{\"alpha\":16.5},\"date\":\"2025-06-25\"},{\"code\":\"H17\",\"lot\":\"0053 (2023)\",\"prix\":17.6,\"analyse\":{\"alpha\":3.2},\"date\":\"2024-07-16\",\"existant\":true},{\"code\":\"H17\",\"nom\":\"Hersbrucker\",\"lot\":\"0200 (2022)\",\"prix\":15.4,\"analyse\":{\"alpha\":2.2},\"date\":\"2024-12-02\"},{\"code\":\"H18\",\"lot\":\"PE01594\",\"prix\":31.9,\"date\":\"2025-03-10\",\"existant\":true},{\"code\":\"H19\",\"lot\":\"24-0167\",\"prix\":22.0,\"analyse\":{\"alpha\":7.7},\"date\":\"2025-03-03\",\"existant\":true},{\"code\":\"H21\",\"lot\":\"24-455\",\"prix\":35.9,\"analyse\":{\"alpha\":11.7},\"date\":\"2025-03-10\",\"existant\":true},{\"code\":\"H25\",\"lot\":\"24-0145\",\"prix\":17.5,\"analyse\":{\"alpha\":9.6},\"date\":\"2025-03-10\",\"existant\":true},{\"code\":\"H1\",\"nom\":\"Amarillo\",\"lot\":\"P92-JUVG14161\",\"prix\":31.65,\"analyse\":{\"alpha\":10.2},\"date\":\"2025-07-11\"},{\"code\":\"H3\",\"lot\":\"P91-JUMOS9208\",\"prix\":29.47,\"analyse\":{\"alpha\":12.5},\"date\":\"2025-05-15\",\"existant\":true},{\"code\":\"H6\",\"lot\":\"PC1-KUCEN9073\",\"prix\":38.83,\"analyse\":{\"alpha\":20.2},\"date\":\"2025-07-11\",\"existant\":true},{\"code\":\"H16\",\"lot\":\"MB027\",\"analyse\":{\"alpha\":15.1},\"existant\":true}]}","levures":"{\"type\":\"levures\",\"dates\":true,\"items\":[{\"code\":\"L1\",\"nom\":\"FERMENTIS - US-05\",\"lot\":\"2300653\",\"prix\":0.102,\"date\":\"2024-08-23\"},{\"code\":\"L1\",\"nom\":\"FERMENTIS - US-05\",\"lot\":\"AJ23VI0101\",\"prix\":0.102,\"date\":\"2024-12-02\"},{\"code\":\"L1\",\"nom\":\"FERMENTIS - US-05\",\"lot\":\"AJ24FI0001\",\"prix\":0.1018,\"date\":\"2025-05-19\"},{\"code\":\"L2\",\"nom\":\"FERMOALE - NEW-E\",\"lot\":\"20062441\",\"prix\":160,\"date\":\"2025-11-04\"},{\"code\":\"L2\",\"lot\":\"20065284\",\"prix\":154,\"date\":\"2026-07-29\",\"existant\":true},{\"code\":\"L5\",\"nom\":\"NOVALAGER\",\"lot\":\"61207550540611V\",\"prix\":0.214,\"date\":\"2024-07-16\"},{\"code\":\"L5\",\"lot\":\"61201770650611V\",\"prix\":0.225,\"date\":\"2025-11-04\",\"existant\":true},{\"code\":\"L9\",\"lot\":\"1230325\",\"prix\":101.5,\"date\":\"2025-11-04\",\"existant\":true},{\"code\":\"L10\",\"nom\":\"LALLEMAND - NEW ENGLAND\",\"unite\":\"g\",\"lot\":\"41300950530611V\",\"prix\":0.1858,\"date\":\"2024-04-19\"},{\"code\":\"L10\",\"nom\":\"LALLEMAND - NEW ENGLAND\",\"unite\":\"g\",\"lot\":\"41301050540611V\",\"prix\":0.1858,\"date\":\"2024-06-26\"},{\"code\":\"L10\",\"nom\":\"LALLEMAND - NEW ENGLAND\",\"unite\":\"g\",\"lot\":\"41306650540611V\",\"prix\":0.184,\"date\":\"2024-12-02\"},{\"code\":\"L10\",\"nom\":\"LALLEMAND - NEW ENGLAND\",\"unite\":\"g\",\"lot\":\"41306561140611V\",\"prix\":0.1905,\"date\":\"2025-05-19\"},{\"code\":\"L10\",\"nom\":\"LALLEMAND - NEW ENGLAND\",\"unite\":\"g\",\"lot\":\"41307760450611V\",\"prix\":0.1905,\"date\":\"2025-07-11\"},{\"code\":\"L11\",\"nom\":\"LALLEMAND - WIT\",\"unite\":\"g\",\"lot\":\"22910641220611V\",\"prix\":0.199,\"date\":\"2024-04-19\"},{\"code\":\"L12\",\"nom\":\"FERMOALE - BEL-ABBEY\",\"unite\":\"kg\",\"lot\":\"20065158\",\"prix\":111.9,\"date\":\"2026-07-02\"}]}","epices":"{\"type\":\"epices\",\"dates\":true,\"items\":[{\"code\":\"E2\",\"nom\":\"Ecorces d'Orange\",\"lot\":\"MD/CGL-CL12F-SON-250108-ORP\",\"prix\":0.0179,\"date\":\"2026-06-22\"},{\"code\":\"E19\",\"nom\":\"Irish Moss\",\"unite\":\"g\",\"lot\":\"MD/AM05272\",\"prix\":0.0259,\"date\":\"2025-01-30\"},{\"code\":\"E19\",\"nom\":\"Irish Moss\",\"unite\":\"g\",\"lot\":\"CH322434\",\"prix\":0.01745,\"date\":\"2025-07-28\"}]}","sucres":"{\"type\":\"sucres\",\"dates\":true,\"items\":[{\"code\":\"S1\",\"nom\":\"sucre de canne\",\"lot\":\"NLI2315608\",\"prix\":2.09,\"date\":\"2024-08-19\"},{\"code\":\"S1\",\"nom\":\"sucre de canne\",\"lot\":\"141223\",\"prix\":2.09,\"date\":\"2025-03-03\"},{\"code\":\"S1\",\"lot\":\"LS25071584 0158526\",\"prix\":1.99,\"date\":\"2026-07-29\",\"existant\":true}]}"};
+function chargerImportPret(k){document.getElementById('import-text').value=IMPORTS_PRETS[k]||'';previewImport();}
 function openImportModal(){
   document.getElementById('import-text').value='';
   document.getElementById('import-preview').innerHTML='';
@@ -3145,7 +3243,7 @@ function previewImport(){
   const items=Array.isArray(data.items)?data.items:(Array.isArray(data)?data:[data]);
   if(!items.length){prev.innerHTML='<div class="alert alert-red">Aucun élément trouvé</div>';return;}
   const modeInv=data.mode==='inventaire';
-  importParsed={catKey,items,modeInv};
+  importParsed={catKey,items,modeInv,majDates:data.dates===true};
   // Aperçu
   const catLabel=(MAT_CATS.find(c=>c.k===catKey)||{l:catKey}).l;
   let html='<div class="alert alert-green" style="font-size:12px"><b>'+items.length+' entrée(s) → '+catLabel+' :</b><br>';
@@ -3155,7 +3253,11 @@ function previewImport(){
     if(it.lot)det.push('lot '+it.lot);
     if(it.stock!=null&&it.stock!=='')det.push(it.stock+(it.unite||'')+(modeInv?' (inventaire)':' en stock'));
     if(it.prix!=null)det.push(it.prix+'€');
+    if(it.date&&data.dates===true)det.push('reçu le '+it.date.split('-').reverse().join('/'));
     if(det.length)s+=' ('+det.join(', ')+')';
+    const ingP=trouverIngredientImport(catKey,it),lotP=ingP&&it.lot?(ingP.lots||[]).find(l=>l.lot===it.lot):null;
+    if(it.existant&&!lotP)s+=' <b style="color:var(--red-light)">— lot introuvable, ligne ignorée</b>';
+    else if(it.lot&&!lotP)s+=' <b>— nouveau lot</b>';
     if(it.analyse){
       const parts=HOP_ANALYSES.filter(h=>it.analyse[h.k]!==undefined).map(h=>`${h.l.split(' ')[0]}: ${it.analyse[h.k]}`);
       if(parts.length)s+='<br>&nbsp;&nbsp;'+parts.join(' · ');
@@ -3216,9 +3318,9 @@ function confirmImport(){
     alert(`✅ ${ajout} recette(s) importée(s) !`);
     return;
   }
-  const {catKey,items,modeInv}=importParsed;
+  const {catKey,items,modeInv,majDates}=importParsed;
   if(!state.matieres[catKey])state.matieres[catKey]=[];
-  let ajoutLots=0, majLots=0, nouvIngr=0, remisAZero=0;
+  let ajoutLots=0, majLots=0, nouvIngr=0, remisAZero=0, ignores=0;
   // Inventaire : calculé AVANT création des nouveaux lots
   const zeros=modeInv?lotsARemettreAZero(catKey,items):[];
   items.forEach(it=>{
@@ -3227,6 +3329,8 @@ function confirmImport(){
     let ing=null;
     if(it.code)ing=state.matieres[catKey].find(x=>x.code&&x.code.toUpperCase()===(''+it.code).toUpperCase());
     if(!ing&&it.nom)ing=state.matieres[catKey].find(x=>x.nom&&x.nom.toLowerCase()===(''+it.nom).toLowerCase());
+    // Ligne « existant » : ne complète qu'un lot déjà présent, ne crée jamais rien
+    if(it.existant&&!(ing&&it.lot&&(ing.lots||[]).some(l=>l.lot===it.lot))){ignores++;return;}
     // 2) Créer l'ingrédient s'il n'existe pas
     if(!ing){
       ing={id:'m'+(state.nextId++),nom:it.nom||it.code,code:it.code||'',unite:it.unite||(catKey==='epices'||catKey==='levures'?'g':catKey==='eau'?'L':'kg'),seuil:null,lots:[]};
@@ -3248,6 +3352,7 @@ function confirmImport(){
       }
       if((parseFloat(lot.stock)||0)>0)delete lot.archive;
       if(it.prix!=null)lot.prix=parseFloat(it.prix);
+      if(majDates&&it.date)lot.date=it.date;
       // en inventaire on complète l'analyse sans effacer les valeurs existantes
       if(it.analyse)lot.analyse=modeInv?{...(lot.analyse||{}),...it.analyse}:it.analyse;
       majLots++;
@@ -3266,6 +3371,7 @@ function confirmImport(){
   if(remisAZero)msg+=`, ${remisAZero} lot(s) remis à 0`;
   if(majLots)msg+=`, ${majLots} lot(s) complété(s)`;
   if(nouvIngr)msg+=`, ${nouvIngr} nouvel(s) ingrédient(s)`;
+  if(ignores)msg+=`, ${ignores} ligne(s) ignorée(s) (lot introuvable)`;
   alert(msg+' !');
 }
 
