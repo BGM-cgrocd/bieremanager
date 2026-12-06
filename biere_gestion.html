@@ -299,7 +299,7 @@ body{font-family:'Inter',sans-serif;background:var(--dark);color:var(--text);min
 <!-- CONFIG -->
 <div class="content" id="tab-config">
   <div class="section-title">⚙️ Configuration</div>
-  <div style="font-size:11px;color:var(--text-muted);margin:-8px 0 12px">Version du 06/12/2026 (m) · levures en kg, plusieurs lots par ingrédient, brassins cités avant de supprimer un lot</div>
+  <div style="font-size:11px;color:var(--text-muted);margin:-8px 0 12px">Version du 06/12/2026 (n) · synchro par dépôt GitHub privé</div>
   <div class="card">
     <div class="card-title">💾 Sauvegarde des données</div>
     <div id="derniere-sauvegarde" style="font-size:12px;margin-bottom:10px"></div>
@@ -314,13 +314,29 @@ body{font-family:'Inter',sans-serif;background:var(--dark);color:var(--text);min
   </div>
   <div class="card">
     <div class="card-title">☁️ Synchronisation entre téléphones</div>
-    <p style="font-size:12px;color:var(--text-muted);margin-bottom:10px">Utilise <strong style="color:var(--amber-light)">JSONBin.io</strong> (gratuit) pour partager les données entre vos deux téléphones.</p>
+    <p style="font-size:12px;color:var(--text-muted);margin-bottom:10px">Les données sont partagées entre vos appareils par un <strong style="color:var(--amber-light)">dépôt GitHub privé</strong> (gratuit). À régler une fois sur chaque appareil.</p>
+    <div class="form-group"><label class="form-label">Dépôt privé (compte/depot)</label>
+      <input type="text" class="form-input" id="gh-repo" placeholder="ex : moncompte/bieremanager-donnees" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false"></div>
+    <div class="form-group"><label class="form-label">Clé d'accès GitHub</label>
+      <input type="password" class="form-input" id="gh-token" placeholder="colle la clé ici" autocomplete="off"></div>
+    <div style="display:flex;gap:8px">
+      <button class="btn btn-primary" style="flex:1" onclick="ghEnregistrer()">🔗 Enregistrer la connexion</button>
+      <button class="btn btn-secondary" style="flex:1;margin:0" onclick="ghSynchroniser()">📥 Synchroniser</button>
+    </div>
+    <div id="gh-etat" style="margin-top:10px;font-size:12px"></div>
+    <div id="gh-result" style="margin-top:8px;font-size:12px"></div>
+    <div style="margin-top:10px;font-size:11px;line-height:1.9">
+      <a href="#" onclick="ghEnvoyerForce();return false" style="color:var(--text-muted)">📤 Envoyer les données de cet appareil (remplace la version en ligne)</a><br>
+      <a href="#" onclick="ghDeconnecter();return false" style="color:var(--text-muted)">Arrêter la synchro GitHub sur cet appareil</a>
+    </div>
+    <details style="margin-top:14px"><summary style="font-size:12px;color:var(--text-muted);cursor:pointer">Ancienne synchro JSONBin</summary>
+    <p style="font-size:12px;color:var(--text-muted);margin:10px 0">JSONBin.io n'est plus utilisé dès que la synchro GitHub est réglée sur cet appareil.</p>
     <div class="form-group"><label class="form-label">Bin ID</label>
       <input type="text" class="form-input" id="param-bin-id" placeholder="ex: 64a1b2c3d4e5f6..."></div>
     <div class="form-group"><label class="form-label">Clé API (Master Key)</label>
       <input type="text" class="form-input" id="param-api-key" placeholder="ex: $2a$10$..."></div>
     <div style="display:flex;gap:8px">
-      <button class="btn btn-primary" style="flex:1" onclick="saveScriptUrl()">💾 Sauvegarder</button>
+      <button class="btn btn-primary" style="flex:1" onclick="saveScriptUrl()">💾 Enregistrer le Bin ID</button>
       <button class="btn btn-secondary" style="flex:1;margin:0" onclick="forcePull()">📥 Synchroniser</button>
     </div>
     <div id="sync-result" style="margin-top:10px;font-size:12px"></div>
@@ -337,6 +353,7 @@ body{font-family:'Inter',sans-serif;background:var(--dark);color:var(--text);min
         7. Fais pareil sur le téléphone de ton mari
       </div>
     </div>
+    </details>
   </div>
   <div class="card">
     <div class="card-title">🍺 Références bières</div>
@@ -1005,6 +1022,7 @@ migrate();
 function save(){
   state.lastModified=Date.now();
   localStorage.setItem(STORE_KEY,JSON.stringify(state));
+  if(localStorage.getItem('bm_gh_lie')==='1')localStorage.setItem('bm_gh_a_envoyer','1');
   scheduleSync();
 }
 
@@ -1018,7 +1036,261 @@ let isSyncing=false;
 
 function scheduleSync(){clearTimeout(syncTimer);syncTimer=setTimeout(pushToSheets,2000);}
 
+// ================================================================
+// SYNC VIA UN DÉPÔT GITHUB PRIVÉ (remplace JSONBin, dont le crédit gratuit de requêtes ne se renouvelle pas)
+// Les données sont rangées telles quelles dans le fichier bieremanager.json du dépôt.
+// Réglage par appareil : dépôt « compte/depot » + clé d'accès. Rien n'est envoyé ni reçu tant que
+// l'appareil n'a pas été relié par le bouton « Synchroniser ».
+// ================================================================
+const GH_REPO='bm_gh_repo',GH_TOKEN='bm_gh_token',GH_SHA='bm_gh_sha',GH_LIE='bm_gh_lie',GH_A_ENVOYER='bm_gh_a_envoyer',GH_DERNIER='bm_gh_dernier';
+const GH_FICHIER='bieremanager.json';
+let ghErreur='';
+function ghConf(){
+  const r=(localStorage.getItem(GH_REPO)||'').trim(),t=(localStorage.getItem(GH_TOKEN)||'').trim();
+  return r&&t?{repo:r,token:t}:null;
+}
+function ghActif(){return !!ghConf()&&localStorage.getItem(GH_LIE)==='1';}
+function ghTexteVersB64(t){return syncB64(new TextEncoder().encode(t));}
+function ghB64VersTexte(b){return new TextDecoder().decode(syncDeB64(String(b).replace(/\s/g,'')));}
+// Une demande à GitHub. cache:'no-store' : sans cela le navigateur resservirait une ancienne réponse pendant une minute.
+async function ghAppel(methode,chemin,corps,brut){
+  const c=ghConf();
+  const h={'Authorization':'Bearer '+c.token,'Accept':brut?'application/vnd.github.raw+json':'application/vnd.github+json'};
+  if(corps)h['Content-Type']='application/json';
+  const res=await fetch('https://api.github.com/repos/'+c.repo+chemin,{method:methode,cache:'no-store',headers:h,body:corps?JSON.stringify(corps):undefined});
+  if(brut)return {status:res.status,texte:res.ok?await res.text():''};
+  let json=null;try{json=await res.json();}catch(e){}
+  return {status:res.status,json};
+}
+function ghMessage(status,json,quoi){
+  const m=json&&json.message?String(json.message):'';
+  if(status===401)return 'Clé refusée par GitHub : elle est mal copiée, expirée ou a été supprimée.';
+  if(status===403&&/rate limit/i.test(m))return 'Trop de demandes à GitHub pour l\'instant : réessaie dans quelques minutes.';
+  if(quoi==='ecriture'&&(status===403||status===404))return 'La clé n\'a pas le droit d\'écrire dans ce dépôt : la permission « Contents » doit être sur « Read and write ».';
+  if(status===403)return 'Accès refusé par GitHub'+(m?' ('+m.slice(0,100)+')':'')+'.';
+  if(status===404)return 'Dépôt introuvable, ou la clé n\'y a pas accès : vérifie le nom « compte/depot » et le dépôt choisi en créant la clé.';
+  return 'Réponse inattendue de GitHub ('+status+')'+(m?' : '+m.slice(0,120):'')+'.';
+}
+// Lit le fichier de données en ligne
+async function ghLire(){
+  const r=await ghAppel('GET','/contents/'+GH_FICHIER);
+  if(r.status===404)return {ok:true,absent:true};
+  if(r.status!==200||!r.json)return {ok:false,status:r.status,json:r.json};
+  let txt;
+  if(r.json.content&&r.json.encoding==='base64')txt=ghB64VersTexte(r.json.content);
+  else{ // au-delà de 1 Mo, GitHub ne joint plus le contenu : on le redemande brut
+    const b=await ghAppel('GET','/contents/'+GH_FICHIER,null,true);
+    if(b.status!==200)return {ok:false,status:b.status,json:null};
+    txt=b.texte;
+  }
+  let record;try{record=JSON.parse(txt);}catch(e){return {ok:false,illisible:true};}
+  return {ok:true,absent:false,record,sha:r.json.sha};
+}
+// Écrit les données de cet appareil en ligne. sha : empreinte du fichier remplacé (vide s'il n'existe pas encore)
+async function ghEcrire(sha){
+  const txt=JSON.stringify(state);
+  const corps={message:'BièreManager '+new Date().toISOString().slice(0,16).replace('T',' '),content:ghTexteVersB64(txt)};
+  if(sha)corps.sha=sha;
+  const w=await ghAppel('PUT','/contents/'+GH_FICHIER,corps);
+  if((w.status===200||w.status===201)&&w.json&&w.json.content&&w.json.content.sha){
+    localStorage.setItem(GH_SHA,w.json.content.sha);localStorage.setItem(GH_DERNIER,String(Date.now()));
+    return {ok:true,envoye:txt};
+  }
+  return {ok:false,status:w.status,json:w.json};
+}
+function ghEchec(msg){ghErreur=msg;showSync('error');ghRenderEtat();}
+function ghReussi(){ghErreur='';showSync('ok');ghRenderEtat();}
+// Les données en ligne remplacent celles de cet appareil
+function ghAdopter(etat,sha){
+  state=etat;migrate();localStorage.setItem(STORE_KEY,JSON.stringify(state));
+  localStorage.setItem(GH_SHA,sha);localStorage.removeItem(GH_A_ENVOYER);localStorage.setItem(GH_DERNIER,String(Date.now()));
+}
+function ghRafraichir(){
+  renderDashboard();
+  const active=document.querySelector('.content.active');
+  if(active){
+    const id=active.id.replace('tab-','');
+    const fn={commandes:renderCommandes,planning:renderPlanning,timeline:renderTimeline,clients:renderClients,tireuses:renderTireuses,brassage:renderBrassage,stock:renderStock,config:renderConfig};
+    if(fn[id])fn[id]();
+  }
+}
+// Envoi automatique après une modification
+async function ghPush(){
+  if(!ghActif()||isSyncing)return;
+  isSyncing=true;showSync('syncing');
+  try{
+    let sha=localStorage.getItem(GH_SHA)||'',fini=false;
+    for(let essai=0;essai<3&&!fini;essai++){
+      const w=await ghEcrire(sha);
+      if(w.ok){if(JSON.stringify(state)===w.envoye)localStorage.removeItem(GH_A_ENVOYER);ghReussi();fini=true;break;}
+      if(w.status===409||w.status===422){
+        // Le fichier en ligne a changé depuis la dernière lecture de cet appareil : le plus récent des deux l'emporte (même règle qu'avant)
+        const r=await ghLire();
+        if(!r.ok){ghEchec(r.illisible?'Données en ligne illisibles : rien n\'a été modifié.':ghMessage(r.status,r.json));fini=true;break;}
+        if(r.absent){sha='';continue;}
+        const lu=syncDeballer(r.record);
+        if(!lu.ok){ghEchec('Données en ligne illisibles ('+lu.erreur+') : rien n\'a été modifié.');fini=true;break;}
+        if(lu.etat&&lu.etat.commandes!==undefined&&(lu.etat.lastModified||0)>=(state.lastModified||0)){
+          ghAdopter(lu.etat,r.sha);ghReussi();ghRafraichir();fini=true;break;
+        }
+        sha=r.sha;continue;
+      }
+      ghEchec(ghMessage(w.status,w.json,'ecriture'));fini=true;
+    }
+    if(!fini)ghEchec('Écriture en ligne impossible pour l\'instant : nouvel essai à la prochaine synchro.');
+  }catch(e){console.error('github push:',e);ghEchec('Pas de connexion à GitHub (réseau ?). Les modifications restent sur cet appareil et partiront dès que possible.');}
+  isSyncing=false;
+}
+// Lecture automatique : une petite demande (la liste du dépôt) dit si le fichier a changé ; il n'est téléchargé que dans ce cas
+async function ghPull(silent){
+  if(!ghActif())return false;
+  if(!silent)showSync('syncing');
+  try{
+    const l=await ghAppel('GET','/contents/');
+    let entree=null;
+    if(l.status===200&&Array.isArray(l.json))entree=l.json.find(x=>x.name===GH_FICHIER)||null;
+    else if(!(l.status===404&&l.json&&/empty/i.test(l.json.message||''))){ghEchec(ghMessage(l.status,l.json));return false;}
+    if(!entree){localStorage.removeItem(GH_SHA);await ghPush();return false;} // fichier absent : cet appareil, déjà relié, le recrée
+    if(entree.sha===localStorage.getItem(GH_SHA)){
+      // Rien de nouveau en ligne. S'il reste des modifications non envoyées (réseau coupé au moment de la saisie), elles partent maintenant
+      if(localStorage.getItem(GH_A_ENVOYER)==='1'){await ghPush();return false;}
+      if(ghErreur||!silent)ghReussi();
+      return false;
+    }
+    const r=await ghLire();
+    if(!r.ok){ghEchec(r.illisible?'Données en ligne illisibles : rien n\'a été modifié.':ghMessage(r.status,r.json));return false;}
+    if(r.absent){localStorage.removeItem(GH_SHA);await ghPush();return false;}
+    const lu=syncDeballer(r.record);
+    if(!lu.ok){ghEchec('Données en ligne illisibles ('+lu.erreur+') : rien n\'a été modifié.');return false;}
+    const record=lu.etat;
+    if(record&&record.commandes!==undefined&&(record.lastModified||0)>=(state.lastModified||0)){ghAdopter(record,r.sha);ghReussi();return true;}
+    // Les données de cet appareil sont plus récentes : elles partent par-dessus
+    localStorage.setItem(GH_SHA,r.sha);
+    await ghPush();return false;
+  }catch(e){console.error('github pull:',e);ghEchec('Pas de connexion à GitHub (réseau ?). Les données restent sur cet appareil.');return false;}
+}
+// ----- Réglage dans Config -----
+function ghDire(couleur,texte){const o=document.getElementById('gh-result');if(o)o.innerHTML=texte?`<span style="color:${couleur}">${texte}</span>`:'';}
+function ghDate(t){
+  if(!t)return 'date inconnue';
+  const x=new Date(t);
+  return `${p2(x.getDate())}/${p2(x.getMonth()+1)}/${x.getFullYear()} à ${p2(x.getHours())} h ${p2(x.getMinutes())}`;
+}
+function ghEnregistrer(){
+  const repo=document.getElementById('gh-repo').value.trim().replace(/^https?:\/\/github\.com\//i,'').replace(/\.git$/i,'').replace(/^\/+|\/+$/g,'');
+  const tok=document.getElementById('gh-token').value.trim();
+  if(!/^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/.test(repo)){ghDire('var(--orange)','⚠️ Le dépôt s\'écrit « compte/depot », par exemple moncompte/bieremanager-donnees.');return;}
+  const ancienRepo=localStorage.getItem(GH_REPO)||'',ancienneCle=localStorage.getItem(GH_TOKEN)||'';
+  if(!tok&&!ancienneCle){ghDire('var(--orange)','⚠️ Colle la clé d\'accès GitHub.');return;}
+  if(repo!==ancienRepo){localStorage.removeItem(GH_SHA);localStorage.removeItem(GH_LIE);localStorage.removeItem(GH_DERNIER);}
+  localStorage.setItem(GH_REPO,repo);
+  if(tok)localStorage.setItem(GH_TOKEN,tok);
+  ghErreur='';
+  ghRenderConfig();
+  ghDire('#69F0AE',ghActif()?'✅ Connexion enregistrée.':'✅ Connexion enregistrée. Appuie maintenant sur « 📥 Synchroniser ».');
+}
+function ghDeconnecter(){
+  if(!ghConf()&&!localStorage.getItem(GH_REPO))return;
+  if(!confirm('Arrêter la synchro GitHub sur cet appareil ?\n\nLes données restent sur cet appareil et en ligne. La clé est effacée de cet appareil.'))return;
+  [GH_TOKEN,GH_SHA,GH_LIE,GH_A_ENVOYER,GH_DERNIER].forEach(k=>localStorage.removeItem(k));
+  ghErreur='';ghRenderConfig();ghDire('var(--orange)','Synchro GitHub arrêtée sur cet appareil.');
+}
+// Vérifie que le dépôt est accessible et privé. Renvoie false après avoir affiché pourquoi.
+async function ghVerifierDepot(){
+  const d=await ghAppel('GET','');
+  if(d.status!==200||!d.json){ghDire('var(--red-light)','❌ '+ghMessage(d.status,d.json));return false;}
+  if(d.json.private!==true){ghDire('var(--red-light)','❌ Ce dépôt est <b>public</b> : tes données seraient visibles de tous. Rien n\'a été envoyé. Rends-le privé sur GitHub, ou indique un dépôt privé.');return false;}
+  return true;
+}
+// Bouton « Synchroniser » : relie l'appareil la première fois, puis lit et écrit pour vérifier que tout passe
+async function ghSynchroniser(){
+  if(!ghConf()){ghDire('var(--red-light)','❌ Renseigne d\'abord le dépôt et la clé, puis « Enregistrer la connexion ».');return;}
+  if(isSyncing){ghDire('var(--amber)','🔄 Une synchro est déjà en cours, réessaie dans un instant.');return;}
+  isSyncing=true;ghDire('var(--amber)','🔄 Connexion à GitHub…');
+  try{
+    if(!await ghVerifierDepot())return;
+    const r=await ghLire();
+    if(!r.ok){ghDire('var(--red-light)','❌ '+(r.illisible?'Le fichier en ligne est illisible. Rien n\'a été modifié.':ghMessage(r.status,r.json)));return;}
+    const dejaLie=localStorage.getItem(GH_LIE)==='1';
+    let sha='';
+    if(r.absent){
+      if(!confirm('Aucune donnée en ligne pour l\'instant.\n\nOK : envoyer les données de cet appareil. Elles deviennent la référence pour les autres appareils.\nAnnuler : ne rien envoyer.')){ghDire('var(--orange)','Rien n\'a été envoyé.');return;}
+    }else{
+      const lu=syncDeballer(r.record);
+      if(!lu.ok||!lu.etat||lu.etat.commandes===undefined){ghDire('var(--red-light)','❌ Le fichier en ligne n\'a pas la forme attendue. Rien n\'a été modifié.');return;}
+      const tL=lu.etat.lastModified||0,tA=state.lastModified||0;
+      let prendre=true;
+      if(!dejaLie){
+        if(!confirm(`Des données existent déjà en ligne.\n\n• En ligne : modifiées le ${ghDate(tL)}\n• Cet appareil : modifiées le ${ghDate(tA)}\n\nOK : cet appareil prend les données en ligne (les siennes sont remplacées).\nAnnuler : ne rien changer.`)){
+          ghDire('var(--orange)','Rien n\'a été modifié. Pour envoyer au contraire les données de cet appareil, utilise le lien « Envoyer les données de cet appareil ».');return;
+        }
+      }else if(tA>tL){
+        prendre=confirm('Cet appareil contient des modifications qui ne sont pas encore en ligne.\n\nOK : les remplacer par la version en ligne.\nAnnuler : garder celles de cet appareil et les envoyer.');
+      }
+      if(prendre)ghAdopter(lu.etat,r.sha);
+      sha=r.sha;
+    }
+    // Écriture : vérifie que la clé a le droit d'écrire, et envoie les données gardées
+    ghDire('var(--amber)','🔄 Essai d\'écriture…');
+    const w=await ghEcrire(sha);
+    if(!w.ok){
+      ghRafraichir();
+      ghDire('var(--orange)','⚠️ Lecture OK, mais écriture impossible : '+ghMessage(w.status,w.json,'ecriture')+' Corrige la clé puis appuie de nouveau sur « 📥 Synchroniser ».');return;
+    }
+    localStorage.setItem(GH_LIE,'1');localStorage.removeItem(GH_A_ENVOYER);
+    ghReussi();ghRafraichir();
+    ghDire('#69F0AE',r.absent?'✅ Données de cet appareil envoyées. La synchro est active sur cet appareil.':'✅ Synchro complète OK (lecture + écriture). La synchro est active sur cet appareil.');
+  }catch(e){console.error('github:',e);ghDire('var(--red-light)','❌ Connexion à GitHub impossible : '+(e&&e.message?e.message:'réseau ?')+'. Rien n\'a été modifié.');}
+  finally{isSyncing=false;}
+}
+// Lien « Envoyer les données de cet appareil » : cet appareil devient la référence
+async function ghEnvoyerForce(){
+  if(!ghConf()){ghDire('var(--red-light)','❌ Renseigne d\'abord le dépôt et la clé, puis « Enregistrer la connexion ».');return;}
+  if(isSyncing){ghDire('var(--amber)','🔄 Une synchro est déjà en cours, réessaie dans un instant.');return;}
+  if(!confirm('Envoyer les données de CET appareil et remplacer la version en ligne ?\n\nLes autres appareils reliés prendront ces données à leur prochaine synchro. À faire depuis l\'appareil dont les données sont les bonnes.'))return;
+  isSyncing=true;ghDire('var(--amber)','🔄 Connexion à GitHub…');
+  try{
+    if(!await ghVerifierDepot())return;
+    const r=await ghLire();
+    if(!r.ok&&!r.illisible){ghDire('var(--red-light)','❌ '+ghMessage(r.status,r.json));return;}
+    let sha=r.ok&&!r.absent?r.sha:'';
+    if(!r.ok){const l=await ghAppel('GET','/contents/');const e=l.status===200&&Array.isArray(l.json)?l.json.find(x=>x.name===GH_FICHIER):null;sha=e?e.sha:'';}
+    state.lastModified=Date.now();localStorage.setItem(STORE_KEY,JSON.stringify(state));
+    const w=await ghEcrire(sha);
+    if(!w.ok){ghDire('var(--red-light)','❌ '+ghMessage(w.status,w.json,'ecriture'));return;}
+    localStorage.setItem(GH_LIE,'1');localStorage.removeItem(GH_A_ENVOYER);
+    ghReussi();
+    ghDire('#69F0AE','✅ Données de cet appareil envoyées : elles sont maintenant la référence en ligne.');
+  }catch(e){console.error('github:',e);ghDire('var(--red-light)','❌ Connexion à GitHub impossible : '+(e&&e.message?e.message:'réseau ?')+'. Rien n\'a été envoyé.');}
+  finally{isSyncing=false;}
+}
+function ghRenderEtat(){
+  const el=document.getElementById('gh-etat');if(!el)return;
+  const ko=n=>(n/1000).toFixed(1).replace('.',',')+' Ko';
+  let h;
+  if(!ghConf())h='<span style="color:var(--text-muted)">⚪ Synchro GitHub non réglée sur cet appareil.</span>';
+  else if(!ghActif())h='<span style="color:var(--orange)">🟠 Connexion enregistrée, pas encore reliée : appuie sur « 📥 Synchroniser ».</span>';
+  else{
+    const d=parseInt(localStorage.getItem(GH_DERNIER)||'0');
+    h=`<span style="color:#69F0AE">🟢 Synchro active</span><span style="color:var(--text-muted)">${d?' · dernier échange le '+ghDate(d):''} · données : ${ko(new Blob([JSON.stringify(state)]).size)}${localStorage.getItem(GH_A_ENVOYER)==='1'?' · modifications en attente d\'envoi':''}</span>`;
+  }
+  if(ghErreur)h+=`<div style="color:var(--red-light);margin-top:4px">⚠️ ${ghErreur}</div>`;
+  el.innerHTML=h;
+}
+function ghRenderConfig(){
+  const r=document.getElementById('gh-repo'),t=document.getElementById('gh-token');
+  if(r)r.value=localStorage.getItem(GH_REPO)||'';
+  if(t){t.value='';t.placeholder=localStorage.getItem(GH_TOKEN)?'clé enregistrée (masquée)':'colle la clé ici';}
+  ghRenderEtat();
+}
+// Au retour sur l'appli (téléphone déverrouillé, onglet réaffiché) : lecture immédiate
+document.addEventListener('visibilitychange',async()=>{
+  if(document.hidden||!ghActif()||isSyncing)return;
+  if(await ghPull(true))ghRafraichir();
+});
+
 async function pushToSheets(){
+  if(ghConf())return ghPush();
   const binId=localStorage.getItem(BIN_KEY);
   if(!binId||isSyncing)return;
   const apiKey=localStorage.getItem(APIKEY_KEY)||'';
@@ -1038,6 +1310,7 @@ async function pushToSheets(){
 }
 
 async function pullFromSheets(silent=false){
+  if(ghConf())return ghPull(silent);
   const binId=localStorage.getItem(BIN_KEY);
   if(!binId)return false;
   const apiKey=localStorage.getItem(APIKEY_KEY)||'';
@@ -1078,7 +1351,7 @@ async function pullFromSheets(silent=false){
 // Synchro auto au démarrage
 async function autoSyncOnStart(){
   const binId=localStorage.getItem(BIN_KEY);
-  if(!binId)return;
+  if(!binId&&!ghConf())return;
   const changed=await pullFromSheets(true);
   if(changed){renderDashboard();if(typeof renderCommandes==='function')renderCommandes();}
 }
@@ -1086,7 +1359,8 @@ async function autoSyncOnStart(){
 // Synchro auto périodique (toutes les 30 secondes)
 setInterval(async()=>{
   const binId=localStorage.getItem(BIN_KEY);
-  if(!binId||isSyncing)return;
+  if((!binId&&!ghConf())||isSyncing)return;
+  if(ghConf()&&document.hidden)return; // appli en arrière-plan : pas de lecture, elle reprend au retour
   const changed=await pullFromSheets(true);
   if(changed){
     renderDashboard();
@@ -1156,7 +1430,7 @@ function saveScriptUrl(){
   localStorage.setItem(BIN_KEY,binId);
   localStorage.setItem(APIKEY_KEY,apiKey);
   document.getElementById('sync-result').innerHTML=binId
-    ?'<span style="color:#69F0AE">✅ Configuration sauvegardée ! Teste avec 📥</span>'
+    ?'<span style="color:#69F0AE">✅ Bin ID enregistré. Teste avec 📥</span>'
     :'<span style="color:var(--orange)">⚠️ Le Bin ID est obligatoire</span>';
 }
 
@@ -4098,6 +4372,7 @@ function deleteIngredient(){
 
 function renderConfig(){
   renderTailleDonnees();
+  ghRenderConfig();
   // Indicateur dernière sauvegarde
   const ds=document.getElementById('derniere-sauvegarde');
   if(ds){
