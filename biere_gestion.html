@@ -299,7 +299,7 @@ body{font-family:'Inter',sans-serif;background:var(--dark);color:var(--text);min
 <!-- CONFIG -->
 <div class="content" id="tab-config">
   <div class="section-title">⚙️ Configuration</div>
-  <div style="font-size:11px;color:var(--text-muted);margin:-8px 0 12px">Version du 06/12/2026 (n) · synchro par dépôt GitHub privé</div>
+  <div style="font-size:11px;color:var(--text-muted);margin:-8px 0 12px">Version du 07/12/2026 (q) · fiche de contrôle : formules, densimètre, SG échantillon et H₂O</div>
   <div class="card">
     <div class="card-title">💾 Sauvegarde des données</div>
     <div id="derniere-sauvegarde" style="font-size:12px;margin-bottom:10px"></div>
@@ -671,12 +671,14 @@ body{font-family:'Inter',sans-serif;background:var(--dark);color:var(--text);min
     <datalist id="cr-noms-liste"></datalist>
     <div class="form-group"><label class="form-label">Pesée des cartons le</label><input type="date" class="form-input" id="cr-date-pesee"></div>
     <div class="form-row">
-      <div class="form-group"><label class="form-label">Densité SG 20/20</label><input type="text" class="form-input" id="cr-sg" placeholder="1,016" inputmode="decimal" oninput="crMajApercu()"></div>
+      <div class="form-group"><label class="form-label">SG 20/20 échantillon</label><input type="text" class="form-input" id="cr-sg" placeholder="1,016" inputmode="decimal" oninput="crMajApercu()"></div>
       <div class="form-group"><label class="form-label">Tare (g)</label><input type="text" class="form-input" id="cr-tare" inputmode="decimal" oninput="crMajApercu()"></div>
     </div>
+    <div class="form-group"><label class="form-label">Densimètre utilisé</label><input type="text" class="form-input" id="cr-densi-app" list="cr-densi-liste" placeholder="ex : Anton Paar EasyDens"></div>
+    <datalist id="cr-densi-liste"></datalist>
     <div class="form-row cr-tirage-seul">
       <div class="form-group"><label class="form-label">Balance : zéro, témoin</label><input type="text" class="form-input" id="cr-balance" placeholder="ex : OK, 500 g"></div>
-      <div class="form-group"><label class="form-label">Densimètre à l'eau</label><input type="text" class="form-input" id="cr-densi" placeholder="ex : 1,000"></div>
+      <div class="form-group"><label class="form-label">SG 20/20 H₂O (lecture à l'eau)</label><input type="text" class="form-input" id="cr-densi" placeholder="ex : 1,000"></div>
     </div>
 
     <div class="cr-tirage-seul">
@@ -4894,6 +4896,8 @@ function renderTarifsListe(){
 // CONTRÔLE DU REMPLISSAGE (bouteilles de 33 cl) — procédure PRO-MET-01
 // Volume = (poids − tare) / masse volumique ; masse volumique = SG × 0,9982 + 0,001
 // ================================================================
+const CR_DENSIMETRE='Anton Paar EasyDens';
+function crDensimetre(c){return c&&c.densimetre!=null?c.densimetre:CR_DENSIMETRE;}
 function crFr(x,d=1){return (x==null||isNaN(x))?'—':Number(x).toFixed(d).replace('.',',');}
 function crDate(s){if(!s)return '';const[y,m,d]=s.split('-');return `${d}/${m}/${y}`;}
 function crEsc(s){return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');}
@@ -5058,6 +5062,8 @@ function openControleModal(id=null){
   v('cr-tare',c?c.tare:(dernier&&dernier.tare!=null?dernier.tare:216));
   v('cr-sg',c&&c.sg!=null?String(c.sg).replace('.',','):'');
   v('cr-balance',c?c.balanceOk:'');v('cr-densi',c?c.densiOk:'');
+  v('cr-densi-app',c?crDensimetre(c):crDensimetre(dernier));
+  document.getElementById('cr-densi-liste').innerHTML=[...new Set([CR_DENSIMETRE].concat(crTous().map(x=>x.densimetre).filter(Boolean)))].map(n=>`<option value="${crEsc(n)}">`).join('');
   v('cr-demarrage',c?crTextePoids(c.demarrage):'');
   v('cr-ecartees',c?c.ecartees:'');v('cr-obs',c?c.obs:'');
   document.getElementById('cr-lots-liste').innerHTML=state.brassins.filter(b=>b.numLot).map(b=>`<option value="${crEsc(b.numLot)}">${crEsc(b.nomBase||b.nom||'')}</option>`).join('');
@@ -5080,7 +5086,7 @@ function crLireFormulaire(){
     date:g('cr-date'),datePesee:g('cr-date-pesee'),
     produites:crNombre(g('cr-produites')),operateur:g('cr-operateur').trim(),controleur:g('cr-controleur').trim(),
     tare:crNombre(g('cr-tare')),sg:crNombre(g('cr-sg')),
-    balanceOk:g('cr-balance').trim(),densiOk:g('cr-densi').trim(),
+    balanceOk:g('cr-balance').trim(),densiOk:g('cr-densi').trim(),densimetre:g('cr-densi-app').trim(),
     demarrage:crLirePoids(g('cr-demarrage')),
     ecartees:crNombre(g('cr-ecartees')),obs:g('cr-obs').trim(),
     cartons:[...document.querySelectorAll('#cr-cartons .cr-carton')].map(d=>({nom:d.querySelector('.cr-carton-nom').value.trim(),poids:crLirePoids(d.querySelector('.cr-carton-poids').value)})).filter(x=>x.nom||x.poids.length)
@@ -5166,23 +5172,24 @@ function imprimerControle(id){
   const nom=c.nom||(c.biere?'La '+c.biere:'');
   const quoi=stock?'contrôle sur stock du':'tirage du';
   const sousTitre=`${e(nom)} – lot ${e(c.lot||'')} – ${quoi} ${crDate(c.date)}`;
-  const sgTxt=k.sg!=null?crFr(k.sg,3)+(c.dateSg&&c.dateSg!==c.date?` (mesurée le ${crDate(c.dateSg)})`:''):vide;
+  const densi=crDensimetre(c);
+  const sgTxt=k.sg!=null?crFr(k.sg,3)+(stock&&densi?' ('+crEsc(densi)+')':''):vide;
   const g=(v,u)=>v==null||v===''?vide:e(v)+(u||'');
   let entete;
   if(stock){
     entete=`<tr><td class="l">Bière</td><td>${e(nom)}</td><td class="l">Lot n°</td><td>${e(c.lot||'')}</td></tr>
       <tr><td class="l">Tirage(s)</td><td>${g(c.tirages)}</td><td class="l">Bouteilles produites</td><td>${g(c.produites)}</td></tr>
       <tr><td class="l">Date des pesées</td><td>${crDate(c.datePesee||c.date)}</td><td class="l">Échantillon</td><td>${k.n} bouteilles${k.part!=null?', soit '+crFr(k.part,1)+' % du lot':''}</td></tr>
-      <tr><td class="l">Balance</td><td>Precia Molen Ci20 (échelon 1 g)</td><td class="l">Tare T</td><td>${k.tare!=null?crFr(k.tare,2)+' g':vide}</td></tr>
-      <tr><td class="l">SG 20/20</td><td>${sgTxt}</td><td class="l">Masse volumique ρ</td><td>${k.rho!=null?crFr(k.rho,4)+' g/ml':vide}</td></tr>
+      <tr><td class="l">Balance</td><td>Precia Molen Ci20 (échelon 1 g)</td><td class="l">Tare moyenne T</td><td>${k.tare!=null?crFr(k.tare,2)+' g':vide}</td></tr>
+      <tr><td class="l">SG 20/20 échantillon</td><td>${sgTxt}</td><td class="l">Masse volumique ρ</td><td>${k.rho!=null?crFr(k.rho,4)+' g/ml':vide}</td></tr>
       <tr><td class="l">Poids brut pour 330 ml</td><td>${k.rho!=null?crFr(k.mNom,1)+' g':vide}</td><td class="l">Poids de rejet (320,1 ml)</td><td>${k.rho!=null?k.mRejet+' g':vide}</td></tr>`;
   }else{
     entete=`<tr><td class="l">Bière</td><td>${e(nom)}</td><td class="l">Lot n°</td><td>${e(c.lot||'')}</td></tr>
       <tr><td class="l">Date du tirage</td><td>${crDate(c.date)}</td><td class="l">Bouteilles produites</td><td>${g(c.produites)}</td></tr>
-      <tr><td class="l">Opérateur</td><td>${g(c.operateur)}</td><td class="l">Contrôleur</td><td>${g(c.controleur)}</td></tr>
-      <tr><td class="l">Balance</td><td>Precia Molen Ci20 (échelon 1 g)</td><td class="l">Tare T</td><td>${k.tare!=null?crFr(k.tare,k.tare%1?2:0)+' g':vide}</td></tr>
-      <tr><td class="l">Zéro et objet témoin</td><td>${g(c.balanceOk)}</td><td class="l">Densimètre : lecture à l'eau</td><td>${g(c.densiOk)}</td></tr>
-      <tr><td class="l">SG 20/20</td><td>${sgTxt}</td><td class="l">Masse volumique ρ</td><td>${k.rho!=null?crFr(k.rho,4)+' g/ml':vide}</td></tr>`;
+      <tr><td class="l">Opérateur</td><td>${g(c.operateur)}</td><td class="l">Densimètre</td><td>${g(densi)}</td></tr>
+      <tr><td class="l">Balance</td><td>Precia Molen Ci20 (échelon 1 g)</td><td class="l">Tare moyenne T</td><td>${k.tare!=null?crFr(k.tare,k.tare%1?2:0)+' g':vide}</td></tr>
+      <tr><td class="l">Zéro et objet témoin</td><td>${g(c.balanceOk)}</td><td class="l">SG 20/20 H₂O</td><td>${g(c.densiOk)}</td></tr>
+      <tr><td class="l">SG 20/20 échantillon</td><td>${sgTxt}</td><td class="l">Masse volumique ρ</td><td>${k.rho!=null?crFr(k.rho,4)+' g/ml':vide}</td></tr>`;
   }
   // Consignes, démarrage, bouteilles écartées (tirage seulement)
   let tirage='';
@@ -5248,6 +5255,21 @@ function imprimerControle(id){
     else if(k.verdict==='moyenne')decision=`<p><b>Décision : tirage bloqué.</b> Volume moyen de ${crFr(k.vMoy,1)} ml, inférieur à 330 ml. Voir le § 9 de la procédure.</p>`;
     else decision=`<p><b>Décision : tirage bloqué.</b> ${k.nDef} bouteilles sous le poids de rejet. Voir le § 9 de la procédure.</p>`;
   }
+  // Formules de calcul, en bas de page : chaque formule appliquée, suivie du texte d'où elle vient
+  const fo=[];
+  fo.push('Masse volumique : ρ = SG × 0,9982 + 0,001 (g/ml). Volume : V = (M − T) / ρ, avec M le poids de la bouteille pleine et T la tare moyenne (mesure par pesée et masse volumique : arrêté du 20/10/1978, art. 9).');
+  fo.push('Contenu minimal d\'une bouteille : 330 − 3 % × 330 = 320,1 ml (décret n° 78-166 du 31/01/1978, art. 4). '
+    +(stock?'Poids brut pour 330 ml = 330 × ρ + T. Poids de rejet = 320,1 × ρ + T, arrondi au gramme supérieur.'
+           :'Poids de rejet = 320,1 × ρ + T, arrondi au gramme supérieur. Poids nominal = 330 × ρ + T. Seuil de moyenne = poids nominal + 1,5 g. Poids cible = poids nominal + 3 g.'));
+  let crit;
+  if(!stock)crit='Tirage conforme si le volume moyen atteint 330 ml et si aucune bouteille n\'est sous le poids de rejet.';
+  else if(k.coef===0)crit='Lot de moins de 100 bouteilles : volume moyen au moins égal à 330 ml (arrêté, art. 10.2).';
+  else{
+    const s30='330 − 0,503 × s pour 30 bouteilles (lot de 100 à 500)',s50='330 − 0,379 × s pour 50 bouteilles (lot de plus de 500)';
+    crit='Seuil d\'acceptation du contrôle officiel : '+(k.coef===0.503?s30:(k.coef===0.379?s50:s30+', '+s50))+', avec s en ml, soit l\'écart-type des poids divisé par ρ (arrêté, art. 10.1).';
+  }
+  fo.push('Moyenne : x̄ = Σx / n. Écart-type : s = √[ Σ(x − x̄)² / (n − 1) ] (arrêté du 20/10/1978, art. 8.3 et 8.4). Volume moyen = (x̄ − T) / ρ. '+crit);
+  const formules=`<div class="form"><b>Formules de calcul.</b> ${fo.join(' ')}<br>Textes de référence : décret n° 78-166 du 31/01/1978 ; arrêté du 20/10/1978 ; guide de bonnes pratiques de la DGCCRF (BOCCRF, juillet 2014) ; procédure PRO-MET-01, § 4, 7 et 8.4.</div>`;
   const html=`<!DOCTYPE html><html lang="fr"><head><meta charset="UTF-8">
   <title>Fiche de contrôle du remplissage – ${e(nom)} – lot ${e(c.lot||'')} – ${crDate(c.date)}</title>
   <style>
@@ -5258,21 +5280,22 @@ function imprimerControle(id){
     h1 { font-size:17pt; margin:0 0 2px; }
     .sub { font-size:12pt; font-weight:bold; margin-bottom:8px; }
     table { width:99.7%; border-collapse:collapse; margin-bottom:8px; table-layout:fixed; }
-    td, th { border:1px solid #7f7f7f; padding:3px 6px; font-size:9.5pt; vertical-align:middle; word-wrap:break-word; }
+    td, th { border:1px solid #7f7f7f; padding:2px 6px; font-size:9.5pt; vertical-align:middle; word-wrap:break-word; }
     th { background:#d9d9d9; text-align:center; font-weight:bold; }
     td.l { background:#efefef; font-weight:bold; }
     table.e td.l { width:23%; }
     table.e td { width:27%; }
-    table.c td, table.c th { text-align:center; padding:3px 2px; font-size:9pt; }
+    table.c td, table.c th { text-align:center; padding:2px 2px; font-size:9pt; }
     table.c td.l, table.c th.g { text-align:left; padding-left:6px; width:12%; }
     table.c th.m { width:10%; }
     table.c th.v { width:11%; }
-    .h { font-weight:bold; margin:8px 0 4px; }
+    .h { font-weight:bold; margin:6px 0 4px; }
     p { margin:5px 0; }
     .obs { border:1px solid #7f7f7f; min-height:44px; padding:5px 6px; font-size:9.5pt; margin-top:6px; width:99.7%; }
-    .sign { display:flex; border-top:1px solid #7f7f7f; margin-top:16px; padding-top:8px; font-weight:bold; }
+    .sign { display:flex; border-top:1px solid #7f7f7f; margin-top:12px; padding-top:8px; padding-bottom:14px; font-weight:bold; }
     .sign div { width:50%; }
-    .foot { margin-top:22px; font-size:8.5pt; color:#595959; }
+    .form { margin-top:8px; padding-top:5px; border-top:1px solid #7f7f7f; font-size:7.5pt; line-height:1.25; color:#262626; text-align:justify; page-break-inside:avoid; }
+    .foot { margin-top:6px; font-size:8.5pt; color:#595959; }
     @media print { .noprint { display:none; } }
     .noprint { text-align:center; margin:14px; }
     .noprint button { background:#333; color:#fff; border:none; padding:12px 28px; font-size:15px; border-radius:8px; cursor:pointer; font-weight:bold; }
@@ -5290,6 +5313,7 @@ function imprimerControle(id){
   ${decision}
   <div class="obs"><b>${stock?'Niveau observé et remarques :':'Actions et observations :'}</b> ${e(c.obs||'')}</div>
   <div class="sign"><div>Contrôle réalisé par : ${e(c.controleur||'')}</div><div>Visa du responsable, date :</div></div>
+  ${formules}
   <div class="foot">PRO-MET-01${stock?'':', annexe 2'} – ${e(nom)}, lot ${e(c.lot||'')}, ${quoi} ${crDate(c.date)}</div>
   </body></html>`;
   const w=window.open('','_blank');
