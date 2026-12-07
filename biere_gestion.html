@@ -299,7 +299,7 @@ body{font-family:'Inter',sans-serif;background:var(--dark);color:var(--text);min
 <!-- CONFIG -->
 <div class="content" id="tab-config">
   <div class="section-title">⚙️ Configuration</div>
-  <div style="font-size:11px;color:var(--text-muted);margin:-8px 0 12px">Version du 07/12/2026 (q) · fiche de contrôle : formules, densimètre, SG échantillon et H₂O</div>
+  <div style="font-size:11px;color:var(--text-muted);margin:-8px 0 12px">Version du 07/12/2026 (r) · fiche de contrôle : bilan du lot sur le dernier tirage seulement</div>
   <div class="card">
     <div class="card-title">💾 Sauvegarde des données</div>
     <div id="derniere-sauvegarde" style="font-size:12px;margin-bottom:10px"></div>
@@ -5231,10 +5231,11 @@ function imprimerControle(id){
   let ensemble='';
   if(!stock&&c.lot){
     const freres=crTous().filter(x=>x.type!=='stock'&&x.lot===c.lot).sort((a,b)=>(a.date||'').localeCompare(b.date||''));
-    if(freres.length>1){
+    // le bilan du lot ne figure que sur la fiche du dernier tirage du lot
+    if(freres.length>1&&freres[freres.length-1].id===c.id){
       const vols=[];let nd=0,complet=true;
       freres.forEach(f=>{const kf=crCalc(f);if(kf.rho==null||!kf.n){complet=false;return;}kf.tous.forEach(p=>vols.push(kf.vol(p)));nd+=kf.nDef;});
-      if(complet&&vols.length)ensemble=`<p><b>Ensemble du lot ${e(c.lot)} (tirages des ${freres.map(f=>crDate(f.date)).join(' et ')}) :</b> ${vols.length} bouteilles pesées, volume moyen ${crFr(crMoy(vols),1)} ml, volume mini ${crFr(Math.min(...vols),1)} ml. ${nd?nd+' bouteille(s) sous le poids de rejet.':'Aucune bouteille sous le poids de rejet.'}</p>`;
+      if(complet&&vols.length)ensemble=`<p><b>Ensemble du lot ${e(c.lot)} (tirages des ${freres.map(f=>crDate(f.date)).join(', ').replace(/, ([^,]*)$/,' et $1')}) :</b> ${vols.length} bouteilles pesées, volume moyen ${crFr(crMoy(vols),1)} ml, volume mini ${crFr(Math.min(...vols),1)} ml. ${nd?nd+' bouteille(s) sous le poids de rejet.':'Aucune bouteille sous le poids de rejet.'}</p>`;
     }
   }
   // Vérification à l'eau (contrôle sur stock)
