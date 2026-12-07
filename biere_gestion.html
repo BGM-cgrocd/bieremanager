@@ -299,7 +299,7 @@ body{font-family:'Inter',sans-serif;background:var(--dark);color:var(--text);min
 <!-- CONFIG -->
 <div class="content" id="tab-config">
   <div class="section-title">⚙️ Configuration</div>
-  <div style="font-size:11px;color:var(--text-muted);margin:-8px 0 12px">Version du 07/12/2026 (r) · fiche de contrôle : bilan du lot sur le dernier tirage seulement</div>
+  <div style="font-size:11px;color:var(--text-muted);margin:-8px 0 12px">Version du 07/12/2026 (u) · fiche de tare, tare exacte sans arrondi</div>
   <div class="card">
     <div class="card-title">💾 Sauvegarde des données</div>
     <div id="derniere-sauvegarde" style="font-size:12px;margin-bottom:10px"></div>
@@ -674,6 +674,7 @@ body{font-family:'Inter',sans-serif;background:var(--dark);color:var(--text);min
       <div class="form-group"><label class="form-label">SG 20/20 échantillon</label><input type="text" class="form-input" id="cr-sg" placeholder="1,016" inputmode="decimal" oninput="crMajApercu()"></div>
       <div class="form-group"><label class="form-label">Tare (g)</label><input type="text" class="form-input" id="cr-tare" inputmode="decimal" oninput="crMajApercu()"></div>
     </div>
+    <div id="cr-tare-info" style="font-size:11px;color:var(--text-muted);margin:-6px 0 10px"></div>
     <div class="form-group"><label class="form-label">Densimètre utilisé</label><input type="text" class="form-input" id="cr-densi-app" list="cr-densi-liste" placeholder="ex : Anton Paar EasyDens"></div>
     <datalist id="cr-densi-liste"></datalist>
     <div class="form-row cr-tirage-seul">
@@ -703,6 +704,50 @@ body{font-family:'Inter',sans-serif;background:var(--dark);color:var(--text);min
     <div class="form-group"><label class="form-label">Actions et observations</label><textarea class="form-input" id="cr-obs" rows="2"></textarea></div>
     <button class="btn btn-primary" onclick="saveControle()">Enregistrer</button>
     <button class="btn btn-danger" id="cr-delete-btn" style="display:none" onclick="deleteControleFromModal()">🗑 Supprimer</button>
+  </div>
+</div>
+
+<!-- MODAL FICHE DE TARE -->
+<div class="modal-overlay" id="modal-tare">
+  <div class="modal">
+    <button class="modal-close" onclick="closeModal('modal-tare')">✕</button>
+    <div class="modal-title" id="ta-modal-title">Nouvelle fiche de tare</div>
+    <input type="hidden" id="ta-edit-id">
+    <div class="form-row">
+      <div class="form-group"><label class="form-label">Date</label><input type="date" class="form-input" id="ta-date"></div>
+      <div class="form-group"><label class="form-label">Opérateur</label><input type="text" class="form-input" id="ta-operateur" list="ta-noms-liste"></div>
+    </div>
+    <datalist id="ta-noms-liste"></datalist>
+    <div class="form-row">
+      <div class="form-group"><label class="form-label">Fournisseur des bouteilles</label><input type="text" class="form-input" id="ta-fournisseur" list="ta-fournisseurs-liste"></div>
+      <div class="form-group"><label class="form-label">Date de livraison</label><input type="date" class="form-input" id="ta-livraison"></div>
+    </div>
+    <datalist id="ta-fournisseurs-liste"></datalist>
+    <div class="form-group"><label class="form-label">Zéro et objet témoin</label><input type="text" class="form-input" id="ta-balance" placeholder="ex : zéro OK, témoin 200 g lu 200 g"></div>
+    <div class="form-group"><label class="form-label">Capsule et étiquette utilisées</label><input type="text" class="form-input" id="ta-capsetiq" placeholder="ex : capsule dorée 26 mm, étiquette IPA « A »"></div>
+    <div class="form-group"><label class="form-label">Bouteilles pesées</label>
+      <select class="form-select" id="ta-mode" onchange="tareMajApercu()">
+        <option value="complete">Complètes : verre, capsule et étiquette</option>
+        <option value="nu">Verre nu : capsule et étiquette pesées à part</option>
+      </select></div>
+
+    <div style="font-size:13px;font-weight:700;color:var(--amber-light);margin:12px 0 6px">⚖️ Poids de 20 bouteilles vides (g)</div>
+    <textarea class="form-input" id="ta-poids" rows="3" placeholder="20 poids en g : 215 216 214… ou à la suite : 215216214…" oninput="tareMajApercu()"></textarea>
+    <div id="ta-poids-info" style="font-size:11px;color:var(--text-muted);margin-top:3px"></div>
+
+    <div style="font-size:13px;font-weight:700;color:var(--amber-light);margin:14px 0 2px">🏷️ Capsules et étiquettes pesées à part</div>
+    <div style="font-size:11px;color:var(--text-muted);margin-bottom:8px">À remplir si les bouteilles sont pesées en verre nu. Facultatif sinon.</div>
+    <div class="form-row">
+      <div class="form-group"><label class="form-label">Poids de 40 capsules (g)</label><input type="text" class="form-input" id="ta-caps40" inputmode="decimal" oninput="tareMajApercu()"></div>
+      <div class="form-group"><label class="form-label">Paquet d'étiquettes (g)</label><input type="text" class="form-input" id="ta-etiq-poids" inputmode="decimal" oninput="tareMajApercu()"></div>
+    </div>
+    <div class="form-group"><label class="form-label">Nombre d'étiquettes dans le paquet</label><input type="number" class="form-input" id="ta-etiq-nombre" min="1" step="1" inputmode="numeric" oninput="tareMajApercu()"></div>
+
+    <div style="font-size:13px;font-weight:700;color:var(--amber-light);margin:14px 0 6px">📊 Résultat</div>
+    <div id="ta-resultat" class="alert alert-blue"></div>
+
+    <button class="btn btn-primary" onclick="saveTare()">Enregistrer</button>
+    <button class="btn btn-danger" id="ta-delete-btn" style="display:none" onclick="deleteTareFromModal()">🗑 Supprimer</button>
   </div>
 </div>
 
@@ -1012,6 +1057,7 @@ function migrate(){
   if(!state.stockLog) state.stockLog={};
   // Contrôles du remplissage des bouteilles (procédure PRO-MET-01)
   if(!state.controles) state.controles=[];
+  if(!state.tares) state.tares=[];
   crAlleger();
   upgradeTireusesInox();
   state.bieres.forEach(b=>{
@@ -4984,7 +5030,7 @@ function crBadge(k){
 // ---------- Liste des contrôles (sous-onglet de Brassage)
 function renderControles(){
   const cs=crTous().sort((a,b)=>(b.date||'').localeCompare(a.date||'')||String(a.lot||'').localeCompare(String(b.lot||'')));
-  let html=`<button class="btn btn-primary" style="margin-bottom:12px" onclick="openControleModal()">＋ Nouveau contrôle de remplissage</button>`;
+  let html=`<button class="btn btn-primary" style="margin-bottom:12px" onclick="openControleModal()">＋ Nouveau contrôle de remplissage</button>`+renderTaresBloc();
   if(!cs.length){
     html+='<div style="color:var(--text-muted);font-size:13px;text-align:center;padding:24px">Aucun contrôle enregistré.</div>';
   }else{
@@ -5059,7 +5105,14 @@ function openControleModal(id=null){
   // noms déjà utilisés, proposés à la saisie
   const noms=[...new Set(crTous().flatMap(x=>[x.operateur,x.controleur]).filter(Boolean))].sort();
   document.getElementById('cr-noms-liste').innerHTML=noms.map(n=>`<option value="${crEsc(n)}">`).join('');
-  v('cr-tare',c?c.tare:(dernier&&dernier.tare!=null?dernier.tare:216));
+  // tare proposée pour un nouveau contrôle : la tare moyenne de la dernière fiche de tare, sans arrondi ;
+  // sans fiche de tare, la tare en vigueur de la procédure (215,25 g)
+  const dt=tareDerniereComplete(),kt=dt?tareCalc(dt):null;
+  let tareProp=215.25,tareTxt='Tare proposée : 215,25 g, tare en vigueur de la procédure (aucune fiche de tare enregistrée).';
+  if(kt&&kt.sdOk===false){tareProp='';tareTxt=`Dernière fiche de tare (${crDate(dt.date)}) : écart-type de ${crFr(kt.sd,2)} g, tare moyenne non utilisable.`;}
+  else if(kt){tareProp=kt.retenue;tareTxt=`Tare proposée : celle de la dernière fiche de tare (${crDate(dt.date)}), ${crFr(kt.moy,2)} g.`;}
+  v('cr-tare',c?c.tare:tareProp);
+  document.getElementById('cr-tare-info').textContent=!c?tareTxt:(!kt?'':(kt.sdOk===false?tareTxt:`Dernière fiche de tare (${crDate(dt.date)}) : tare moyenne ${crFr(kt.moy,2)} g.`));
   v('cr-sg',c&&c.sg!=null?String(c.sg).replace('.',','):'');
   v('cr-balance',c?c.balanceOk:'');v('cr-densi',c?c.densiOk:'');
   v('cr-densi-app',c?crDensimetre(c):crDensimetre(dernier));
@@ -5258,7 +5311,7 @@ function imprimerControle(id){
   }
   // Formules de calcul, en bas de page : chaque formule appliquée, suivie du texte d'où elle vient
   const fo=[];
-  fo.push('Masse volumique : ρ = SG × 0,9982 + 0,001 (g/ml). Volume : V = (M − T) / ρ, avec M le poids de la bouteille pleine et T la tare moyenne (mesure par pesée et masse volumique : arrêté du 20/10/1978, art. 9).');
+  fo.push('Masse volumique : ρ = SG × 0,9982 + 0,001 (g/ml). Volume : V = (M − T) / ρ, avec M le poids de la bouteille pleine et T la tare moyenne (verre, capsule et étiquette) (mesure par pesée et masse volumique : arrêté du 20/10/1978, art. 9).');
   fo.push('Contenu minimal d\'une bouteille : 330 − 3 % × 330 = 320,1 ml (décret n° 78-166 du 31/01/1978, art. 4). '
     +(stock?'Poids brut pour 330 ml = 330 × ρ + T. Poids de rejet = 320,1 × ρ + T, arrondi au gramme supérieur.'
            :'Poids de rejet = 320,1 × ρ + T, arrondi au gramme supérieur. Poids nominal = 330 × ρ + T. Seuil de moyenne = poids nominal + 1,5 g. Poids cible = poids nominal + 3 g.'));
@@ -5364,6 +5417,224 @@ function renderTailleDonnees(){
 }
 function crDonneesInitiales(){return [{"id":"cr-stock-L260616","type":"stock","biere":"L","nom":"Lager (L)","lot":"L260616","date":"2026-11-29","datePesee":"2026-11-29","dateSg":"2026-11-30","produites":1192,"tirages":"520 le 09/07/2026 ; 672 le 16/07/2026","tare":212.25,"sg":1.011,"cartons":[{"nom":"Carton 1","poids":[545,542,544,544,543,542,543,545,546,543,542,546]},{"nom":"Carton 2","poids":[548,549,542,543,545,547,548,549,548,548,549,544]}],"eau":{"date":"2026-11-30","pleine":548,"vide":214,"eau":545},"obs":"Carton 1, n° 5 (543 g) et n° 6 (542 g) : légèrement au-dessus du niveau nominal ; n° 11 (542 g) : au niveau. Aucune bouteille signalée en dessous."},{"id":"cr-stock-B260713","type":"stock","biere":"B","nom":"Blanche (B)","lot":"B260713","date":"2026-11-29","datePesee":"2026-11-29","dateSg":"2026-11-30","produites":1180,"tirages":"100 le 14/07/2026 ; 500 le 19/07/2026 ; 580 le 23/07/2026","tare":212.1667,"sg":1.011,"cartons":[{"nom":"Carton 1","poids":[552,547,550,552,550,null,549,550,550,549,549,550]},{"nom":"Carton 2","poids":[551,550,551,551,549,551,549,547,544,553,552,555]}],"eau":{"date":"2026-11-30","pleine":549.5,"vide":211,"eau":545},"obs":"Carton 2, n° 9 (544 g) : légèrement sous le niveau nominal, largement au-dessus du niveau limite. Les autres au-dessus. Carton 1, bouteille n° 6 : poids non relevé. 23 pesées exploitées."},{"id":"cr-stock-M260729","type":"stock","biere":"M","nom":"IPA « M »","lot":"M260729","date":"2026-11-29","datePesee":"2026-11-29","dateSg":"2026-11-30","produites":1109,"tirages":"225 le 06/08/2026 ; 884 le 01/09/2026","tare":212.1667,"sg":1.007,"cartons":[{"nom":"Carton 1","poids":[547,549,549,547,547,547,547,551,548,549,550,548]},{"nom":"Carton 2","poids":[549,549,550,548,551,550,549,550,548,550,549,549]}],"eau":{"date":"2026-11-30","pleine":549,"vide":213,"eau":545},"obs":"Aucune bouteille signalée sous le niveau nominal."},{"id":"cr-stock-P260807","type":"stock","biere":"P","nom":"IPA « P »","lot":"P260807","date":"2026-11-29","datePesee":"2026-11-29","dateSg":"2026-11-30","produites":580,"tirages":"200 le 08/09/2026 ; 380 le 20/09/2026","tare":215.25,"sg":1.01,"cartons":[{"nom":"Carton 1","poids":[552,549,551,552,551,552,555,552,551,551,552,550]},{"nom":"Carton 2","poids":[552,550,551,549,550,550,550,551,551,552,549,550]}],"eau":{"date":"2026-11-30","pleine":552,"vide":216,"eau":548},"obs":"Aucune bouteille signalée sous le niveau nominal."},{"id":"cr-stock-H260830","type":"stock","biere":"H","nom":"Hazy (H)","lot":"H260830","date":"2026-11-29","datePesee":"2026-11-29","dateSg":"2026-11-30","produites":684,"tirages":"684 le 20/09/2026","tare":215.25,"sg":1.014,"cartons":[{"nom":"Carton 1","poids":[551,545,551,550,552,550,552,552,549,553,549,551]},{"nom":"Carton 2","poids":[551,551,552,551,553,553,552,551,552,552,552,550]}],"eau":{"date":"2026-11-30","pleine":551,"vide":214,"eau":546},"obs":"Carton 1, n° 2 (545 g) : légèrement sous le niveau nominal, largement au-dessus du niveau limite. Les autres au-dessus."},{"id":"cr-stock-260901","type":"stock","biere":"T","nom":"Triple (T)","lot":"260901","date":"2026-11-29","datePesee":"2026-11-29","dateSg":"2026-11-30","produites":788,"tirages":"788 le 18/09/2026","tare":215.25,"sg":1.017,"cartons":[{"nom":"Carton 1","poids":[555,546,552,551,552,550,552,555,552,553,549,551]},{"nom":"Carton 2","poids":[554,554,554,553,552,552,552,555,554,553,553,555]}],"eau":{"date":"2026-11-30","pleine":553,"vide":215,"eau":546},"obs":"Carton 1, n° 2 (546 g) : légèrement sous le niveau nominal. Carton 1, n° 10 (549 g) : légèrement au-dessus. Les autres au-dessus. Carton 1 : une valeur relevée en trop (551 g), non retenue."},{"id":"cr-stock-N261002","type":"stock","biere":"N","nom":"NEIPA (N)","lot":"N261002","date":"2026-11-29","datePesee":"2026-11-29","dateSg":"2026-11-30","produites":266,"tirages":"50 le 16/10/2026 ; 216 le 27/10/2026","tare":215.25,"sg":1.009,"cartons":[{"nom":"Carton 1","poids":[552,552,553,551,548,552,551,552,550,551,550,550]},{"nom":"Carton 2","poids":[553,552,552,555,551,551,555,553,553,552,553,553]}],"eau":{"date":"2026-11-30","pleine":552,"vide":214,"eau":547},"obs":"Aucune bouteille signalée sous le niveau nominal."},{"id":"cr-stock-K261007","type":"stock","biere":"K","nom":"Ankylosaure (K)","lot":"K261007","date":"2026-11-29","datePesee":"2026-11-29","dateSg":"2026-11-30","produites":940,"tirages":"940 le 20/10/2026","tare":215.25,"sg":1.011,"cartons":[{"nom":"Carton 1","poids":[549,550,545,551,555,550,547,550,550,549,545,550]},{"nom":"Carton 2","poids":[550,548,550,549,549,552,552,549,547,549,550,548]}],"eau":{"date":"2026-11-30","pleine":548,"vide":215,"eau":545},"obs":"Carton 1, n° 3 et n° 11 (545 g) : légèrement au-dessus du niveau nominal. Aucune bouteille signalée en dessous."},{"id":"cr-stock-R261013","type":"stock","biere":"R","nom":"Tyra (R)","lot":"R261013","date":"2026-11-29","datePesee":"2026-11-29","dateSg":"2026-11-30","produites":978,"tirages":"978 le 18/10/2026","tare":215.25,"sg":1.018,"cartons":[{"nom":"Carton 1","poids":[549,557,552,552,555,556,554,555,555,554,554,549]},{"nom":"Carton 2","poids":[554,553,548,555,553,557,557,551,554,554,549,549]}],"eau":{"date":"2026-11-30","pleine":554,"vide":216,"eau":547},"obs":"Carton 1, n° 1 et carton 2, n° 12 (549 g) : au niveau nominal. Carton 2, n° 3 (548 g) : un peu en dessous. Les autres au-dessus."},{"id":"cr-stock-C261019","type":"stock","biere":"C","nom":"Bière de Noël (C)","lot":"C261019","date":"2026-11-29","datePesee":"2026-11-29","dateSg":"2026-11-30","produites":602,"tirages":"602 le 19/11/2026","tare":215.25,"sg":1.011,"cartons":[{"nom":"Carton 1","poids":[552,552,551,553,552,550,551,548,549,552,548,553]},{"nom":"Carton 2","poids":[552,551,550,552,551,551,551,551,550,551,549,550]}],"eau":{"date":"2026-11-30","pleine":551,"vide":217,"eau":547},"obs":"Aucune bouteille signalée sous le niveau nominal."},{"id":"cr-stock-S261119","type":"stock","biere":"S","nom":"Stout (S)","lot":"S261119","date":"2026-11-29","datePesee":"2026-11-29","dateSg":"2026-11-30","produites":324,"tirages":"324 le 21/11/2026","tare":215.25,"sg":1.013,"cartons":[{"nom":"Carton 1","poids":[550,549,553,553,552,550,550,550,549,553,551,552]},{"nom":"Carton 2","poids":[553,550,552,552,548,551,549,552,550,553,552,550]}],"eau":{"date":"2026-11-30","pleine":552,"vide":215,"eau":548},"obs":"Aucune bouteille signalée sous le niveau nominal."},{"id":"cr-A261130-20261201","type":"tirage","biere":"A","nom":"IPA « A »","lot":"A261130","date":"2026-12-01","datePesee":"","produites":450,"operateur":"","tare":216,"sg":1.016,"balanceOk":"","densiOk":"","ecartees":null,"demarrage":[553,553,551,551,552,554,554,554,null,552,null,553],"cartons":[{"nom":"Premier","poids":[553,552,553,553,554,554,552,554,553,551,551,553]},{"nom":"Milieu","poids":[553,552,549,552,552,555,551,550,552,553,551,551]},{"nom":"Dernier","poids":[554,554,552,553,554,554,552,550,553,553,555,552]}],"obs":"Démarrage : pesées n° 9 et n° 11 non stabilisées, le premier carton a été repesé en entier. Carton du milieu, bouteille n° 1 : 553 g à confirmer."},{"id":"cr-A261130-20261202","type":"tirage","biere":"A","nom":"IPA « A »","lot":"A261130","date":"2026-12-02","datePesee":"2026-12-02","dateSg":"2026-12-01","produites":null,"operateur":"","tare":216,"sg":1.016,"balanceOk":"","densiOk":"","ecartees":null,"demarrage":[],"cartons":[{"nom":"Premier","poids":[552,553,553,554,552,553,551,553,554,552,553,554]},{"nom":"Milieu","poids":[553,553,550,553,552,554,552,551,552,554,552,553]},{"nom":"Dernier","poids":[554,553,552,554,553,552,553,551,553,552,554,553]}],"obs":"Suite du tirage du 01/12/2026."}];}
 
+
+// ================================================================
+// FICHE DE TARE (procédure PRO-MET-01, § 6 et annexe 3) — sous-onglet Contrôle
+// state.tares = [{id,date,operateur,fournisseur,dateLivraison,balanceOk,capsEtiq,mode,poids:[],caps40,etiqPoids,etiqNombre}]
+// ================================================================
+const TARE_SMAX=2.0; // au-delà de cet écart-type, la tare moyenne n'est pas utilisée (§ 6)
+function tareTous(){return state.tares||[];}
+// la plus récente d'abord ; à date égale, la dernière saisie d'abord
+function tareTriees(){return tareTous().slice().reverse().sort((a,b)=>(b.date||'').localeCompare(a.date||''));}
+function tareDerniere(){return tareTriees()[0]||null;}
+// dernière fiche dont la tare moyenne est calculable (une fiche incomplète ne masque pas la précédente)
+function tareDerniereComplete(){return tareTriees().find(t=>tareCalc(t).moy!=null)||null;}
+// Lit les poids de bouteilles vides : comme les pesées des cartons, avec un texte dicté admis autour de 200 g
+function tareLirePoids(txt){
+  const t=String(txt==null?'':txt).trim();
+  if(!t)return [];
+  const sansUnites=t.replace(/kilos?|kg|grammes?|\bg\b/gi,' ');
+  if(/[a-zà-ÿ]/i.test(sansUnites.replace(/\bx\b/gi,' '))){
+    const dec=[...t.matchAll(/(?<!\d)(?<!\d[.,])0[.,](\d{3}|\d{2}(?!\d))/g)].map(m=>Math.round(parseFloat('0.'+m[1])*1000));
+    if(dec.length)return dec;
+    return [...t.matchAll(/(?<!\d)(\d{3})(?!\d)/g)].map(m=>+m[1]).filter(v=>v>=100&&v<=400);
+  }
+  return crLirePoids(t);
+}
+function tareCalc(t){
+  const p=(t.poids||[]).filter(v=>v!=null);
+  const k={n:p.length,moyPesees:crMoy(p),sd:crEcartType(p),min:p.length?Math.min(...p):null,max:p.length?Math.max(...p):null,nu:t.mode==='nu'};
+  k.capsule=t.caps40!=null&&t.caps40>0?t.caps40/40:null;
+  k.etiquette=t.etiqPoids!=null&&t.etiqPoids>0&&t.etiqNombre>0?t.etiqPoids/t.etiqNombre:null;
+  // tare moyenne : bouteilles complètes, ou verre nu + une capsule + une étiquette
+  k.moy=k.moyPesees==null?null:(k.nu?(k.capsule!=null&&k.etiquette!=null?k.moyPesees+k.capsule+k.etiquette:null):k.moyPesees);
+  k.retenue=k.moy!=null?Math.round(k.moy*100)/100:null; // tare retenue = tare moyenne, sans arrondi au gramme
+  k.sdOk=k.sd!=null?k.sd<=TARE_SMAX+1e-9:null;
+  k.complet=k.moy!=null&&k.sd!=null;
+  return k;
+}
+// Bloc affiché en haut du sous-onglet Contrôle
+function renderTaresBloc(){
+  const ts=tareTous().slice().sort((a,b)=>(b.date||'').localeCompare(a.date||''));
+  let h=`<div style="background:var(--dark2);border:1px solid var(--border);border-radius:12px;padding:10px 12px;margin-bottom:14px">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+      <div style="font-weight:700;color:var(--amber-light);font-size:13px">⚖️ Tare des bouteilles</div>
+      <button class="btn btn-secondary btn-sm" style="margin:0;width:auto;padding:7px 10px" onclick="openTareModal()">＋ Fiche de tare</button>
+    </div>`;
+  if(!ts.length)h+='<div style="color:var(--text-muted);font-size:12px;margin-top:6px">Aucune fiche de tare enregistrée. À faire à chaque livraison de bouteilles, et à chaque changement de capsule ou d\'étiquette.</div>';
+  else h+=ts.map(t=>{
+    const k=tareCalc(t);
+    const etat=!k.complet?'<span class="badge badge-warn" style="font-size:11px">… À compléter</span>':(k.sdOk?'<span class="badge badge-ok" style="font-size:11px">✅ Tare moyenne utilisable</span>':'<span class="badge badge-full" style="font-size:11px">⛔ Écart-type de plus de 2 g</span>');
+    return `<div style="border-top:1px solid var(--border);margin-top:8px;padding-top:8px">
+      <div style="display:flex;justify-content:space-between;align-items:center">
+        <div style="font-size:13px;font-weight:600">${crDate(t.date)||'—'}${t.fournisseur?' · '+crEsc(t.fournisseur):''}</div>
+        <div style="display:flex"><button class="icon-btn" onclick="openTareModal('${t.id}')">✏️</button><button class="icon-btn" onclick="deleteTare('${t.id}')">🗑</button></div>
+      </div>
+      <div style="font-size:12px;color:var(--text-muted);margin:2px 0 6px">${k.n} bouteille(s)${k.moy!=null?' · tare moyenne '+crFr(k.moy,2)+' g':''}${k.sd!=null?' · écart-type '+crFr(k.sd,2)+' g':''}</div>
+      ${etat}
+      <button class="btn btn-secondary btn-sm" style="margin-top:8px;width:100%" onclick="imprimerTare('${t.id}')">📄 Fiche de tare (A4 / PDF)</button>
+    </div>`;
+  }).join('');
+  return h+'</div>';
+}
+function openTareModal(id=null){
+  const t=id?tareTous().find(x=>x.id===id):null;
+  const dernier=tareDerniere();
+  const v=(i,val)=>{document.getElementById(i).value=(val==null?'':val);};
+  const nb=x=>x==null?'':String(x).replace('.',',');
+  v('ta-edit-id',id||'');
+  document.getElementById('ta-modal-title').textContent=t?'Modifier la fiche de tare':'Nouvelle fiche de tare';
+  v('ta-date',t?t.date:todayStr());v('ta-operateur',t?t.operateur:'');
+  v('ta-fournisseur',t?t.fournisseur:(dernier?dernier.fournisseur:''));v('ta-livraison',t?t.dateLivraison:'');
+  v('ta-balance',t?t.balanceOk:'');v('ta-capsetiq',t?t.capsEtiq:(dernier?dernier.capsEtiq:''));
+  v('ta-mode',t?(t.mode||'complete'):'complete');
+  v('ta-poids',t?crTextePoids(t.poids):'');
+  v('ta-caps40',t?nb(t.caps40):'');v('ta-etiq-poids',t?nb(t.etiqPoids):'');v('ta-etiq-nombre',t?t.etiqNombre:'');
+  const noms=[...new Set(crTous().flatMap(x=>[x.operateur,x.controleur]).concat(tareTous().map(x=>x.operateur)).filter(Boolean))].sort();
+  document.getElementById('ta-noms-liste').innerHTML=noms.map(n=>`<option value="${crEsc(n)}">`).join('');
+  document.getElementById('ta-fournisseurs-liste').innerHTML=[...new Set(tareTous().map(x=>x.fournisseur).filter(Boolean))].map(n=>`<option value="${crEsc(n)}">`).join('');
+  document.getElementById('ta-delete-btn').style.display=t?'block':'none';
+  tareMajApercu();
+  document.getElementById('modal-tare').classList.add('open');
+}
+function tareLireFormulaire(){
+  const g=i=>document.getElementById(i).value;
+  const id=g('ta-edit-id');
+  const ancien=id?tareTous().find(x=>x.id===id):null;
+  return Object.assign({},ancien||{},{
+    id:id||null,date:g('ta-date'),operateur:g('ta-operateur').trim(),
+    fournisseur:g('ta-fournisseur').trim(),dateLivraison:g('ta-livraison'),
+    balanceOk:g('ta-balance').trim(),capsEtiq:g('ta-capsetiq').trim(),mode:g('ta-mode'),
+    poids:tareLirePoids(g('ta-poids')),
+    caps40:crNombre(g('ta-caps40')),etiqPoids:crNombre(g('ta-etiq-poids')),etiqNombre:crNombre(g('ta-etiq-nombre'))
+  });
+}
+// Poids qui s'écartent de plus de 6 g des autres : sans doute une faute de frappe
+function tareSuspects(a){
+  const ok=a.filter(v=>v!=null).slice().sort((x,y)=>x-y);
+  if(ok.length<3)return [];
+  const med=ok[Math.floor(ok.length/2)];
+  return a.filter(v=>v!=null&&Math.abs(v-med)>6);
+}
+function tareMajApercu(){
+  const t=tareLireFormulaire(),k=tareCalc(t);
+  const info=document.getElementById('ta-poids-info');
+  const sus=tareSuspects(t.poids);
+  info.innerHTML=k.n?`${k.n} pesée(s)${k.n<20?' — la procédure en demande 20':''}${sus.length?` <span style="color:#FFAB40">· à vérifier : ${sus.join(', ')} g</span>`:''}`:'';
+  const r=document.getElementById('ta-resultat');
+  if(!k.n){r.innerHTML='Saisis les poids des bouteilles vides.';return;}
+  let h=`Moyenne des pesées : <b>${crFr(k.moyPesees,2)} g</b> · mini ${k.min} g, maxi ${k.max} g`;
+  h+=k.sd!=null?`<br>Écart-type : <b>${crFr(k.sd,2)} g</b> ${k.sdOk?'✅ au plus 2,0 g':'⛔ plus de 2,0 g : la tare moyenne ne doit pas être utilisée, chaque bouteille est pesée vide avant remplissage'}`:'<br>Écart-type : il faut au moins 2 pesées.';
+  if(k.capsule!=null)h+=`<br>Une capsule : ${crFr(k.capsule,2)} g`;
+  if(k.etiquette!=null)h+=`${k.capsule!=null?' · ':'<br>'}Une étiquette : ${crFr(k.etiquette,2)} g`;
+  if(k.nu&&k.moy==null)h+='<br>⚠️ Verre nu : indique le poids des 40 capsules et du paquet d\'étiquettes pour obtenir la tare.';
+  if(k.moy!=null)h+=`<br>Tare moyenne : <b>${crFr(k.moy,2)} g</b>${k.nu?' (verre + capsule + étiquette)':''}`+(k.sdOk===false?'':`<br>Tare retenue : <b>${crFr(k.retenue,2)} g</b> (la moyenne, sans arrondi) : c'est la valeur à saisir dans les contrôles.`);
+  r.innerHTML=h;
+}
+function saveTare(){
+  const obj=tareLireFormulaire();
+  if(!obj.date){alert('Indique la date.');return;}
+  if(!obj.poids.filter(v=>v!=null).length){alert('Saisis les poids des bouteilles vides.');return;}
+  if(!state.tares)state.tares=[];
+  if(obj.id&&state.tares.some(x=>x.id===obj.id))state.tares=state.tares.map(x=>x.id===obj.id?obj:x);
+  else{obj.id='ta'+(state.nextId++);state.tares.push(obj);}
+  save();closeModal('modal-tare');renderControles();
+}
+function deleteTare(id){
+  if(!confirm('Supprimer cette fiche de tare ?'))return;
+  state.tares=tareTous().filter(x=>x.id!==id);
+  save();renderControles();
+}
+function deleteTareFromModal(){
+  const id=document.getElementById('ta-edit-id').value;
+  if(!id||!confirm('Supprimer cette fiche de tare ?'))return;
+  state.tares=tareTous().filter(x=>x.id!==id);
+  save();closeModal('modal-tare');renderControles();
+}
+// ---------- Fiche A4 (impression ou PDF) : même présentation que la fiche de contrôle
+function imprimerTare(id){
+  const t=tareTous().find(x=>x.id===id);
+  if(!t)return;
+  const k=tareCalc(t),e=crEsc,vide='&nbsp;';
+  const g=x=>(x!=null&&x!=='')?e(x):vide;
+  const nb=x=>String(x).replace('.',',');
+  // pesées, par lignes de 10
+  const lignes=[];
+  const p=t.poids||[];
+  for(let i=0;i<Math.max(p.length,20);i+=10){
+    lignes.push(`<tr>${Array.from({length:10},(_,j)=>`<th>${i+j+1}</th>`).join('')}</tr><tr>${Array.from({length:10},(_,j)=>`<td>${i+j<p.length?(p[i+j]==null?'–':p[i+j]):vide}</td>`).join('')}</tr>`);
+  }
+  let res=`<tr><td class="l">Bouteilles pesées</td><td>${k.n}</td><td class="l">Poids mini et maxi</td><td>${k.n?k.min+' et '+k.max+' g':vide}</td></tr>
+    <tr><td class="l">${k.nu?'Poids moyen du verre':'Moyenne'}</td><td>${k.moyPesees!=null?crFr(k.moyPesees,2)+' g':vide}</td><td class="l">Écart-type</td><td>${k.sd!=null?crFr(k.sd,2)+' g':vide}</td></tr>`;
+  if(k.nu)res+=`<tr><td class="l">Poids d'une capsule</td><td>${k.capsule!=null?crFr(k.capsule,2)+' g':vide}</td><td class="l">Poids d'une étiquette</td><td>${k.etiquette!=null?crFr(k.etiquette,2)+' g':vide}</td></tr>
+    <tr><td class="l">Tare moyenne</td><td><b>${k.moy!=null?crFr(k.moy,2)+' g':vide}</b></td><td class="l">Écart-type de 2,0 g au plus</td><td>${k.sdOk==null?vide:(k.sdOk?'oui':'non')}</td></tr>`;
+  else res+=`<tr><td class="l">Tare moyenne</td><td><b>${k.moy!=null?crFr(k.moy,2)+' g':vide}</b></td><td class="l">Écart-type de 2,0 g au plus</td><td>${k.sdOk==null?vide:(k.sdOk?'oui':'non')}</td></tr>`;
+  res+=k.sdOk===false
+    ?`<tr><td class="l">Tare retenue</td><td><b>aucune</b></td><td colspan="2">Écart-type supérieur à 2,0 g : la tare moyenne n'est pas utilisée.</td></tr>`
+    :`<tr><td class="l">Tare retenue</td><td><b>${k.retenue!=null?crFr(k.retenue,2)+' g':vide}</b></td><td colspan="2">Tare moyenne, sans arrondi.</td></tr>`;
+  let apart='';
+  if(t.caps40!=null||t.etiqPoids!=null){
+    apart=`<div class="h">Capsules et étiquettes pesées à part</div><table class="e">
+      <tr><td class="l">Poids de 40 capsules</td><td>${t.caps40!=null?nb(t.caps40)+' g':vide}</td><td class="l">Poids d'une capsule</td><td>${k.capsule!=null?crFr(k.capsule,2)+' g':vide}</td></tr>
+      <tr><td class="l">Paquet d'étiquettes</td><td>${t.etiqPoids!=null?nb(t.etiqPoids)+' g'+(t.etiqNombre?' pour '+t.etiqNombre+' étiquettes':''):vide}</td><td class="l">Poids d'une étiquette</td><td>${k.etiquette!=null?crFr(k.etiquette,2)+' g':vide}</td></tr></table>`;
+  }
+  let conclusion='<p><b>Conclusion :</b> à compléter.</p>';
+  if(k.complet)conclusion=k.sdOk
+    ?`<p><b>Conclusion : tare moyenne utilisable.</b> Écart-type de ${crFr(k.sd,2)} g, au plus 2,0 g. Tare retenue : ${crFr(k.retenue,2)} g.</p>`
+    :`<p><b>Conclusion : tare moyenne non utilisable.</b> Écart-type de ${crFr(k.sd,2)} g, supérieur à 2,0 g. Chaque bouteille est pesée vide avant remplissage.</p>`;
+  const formules=`<div class="form"><b>Formules de calcul.</b> Moyenne : x̄ = Σx / n. Écart-type : s = √[ Σ(x − x̄)² / (n − 1) ]. ${k.nu?'Tare moyenne = poids moyen du verre + poids d\'une capsule + poids d\'une étiquette. Poids d\'une capsule = poids de 40 capsules / 40. Poids d\'une étiquette = poids du paquet / nombre d\'étiquettes. ':'Tare = poids de la bouteille vide avec sa capsule et son étiquette. Tare moyenne = moyenne des pesées. '}Tare retenue = tare moyenne, sans arrondi. La tare moyenne est utilisée si l'écart-type ne dépasse pas 2,0 g ; sinon chaque bouteille est pesée vide avant remplissage (procédure PRO-MET-01, § 6).</div>`;
+  const html=`<!DOCTYPE html><html lang="fr"><head><meta charset="UTF-8">
+  <title>Fiche de tare – ${crDate(t.date)}</title>
+  <style>
+    @page { size: A4 portrait; margin: 1.2cm 1.8cm; }
+    * { box-sizing:border-box; }
+    body { font-family: Calibri, Carlito, Arial, Helvetica, sans-serif; color:#000; font-size:10.5pt; line-height:1.25; max-width:17.3cm; margin:0 auto; }
+    .top { font-size:8.5pt; color:#595959; text-align:right; border-bottom:1px solid #7f7f7f; padding-bottom:4px; margin-bottom:10px; }
+    h1 { font-size:17pt; margin:0 0 2px; }
+    .sub { font-size:12pt; font-weight:bold; margin-bottom:8px; }
+    table { width:99.7%; border-collapse:collapse; margin-bottom:8px; table-layout:fixed; }
+    td, th { border:1px solid #7f7f7f; padding:4px 6px; font-size:9.5pt; vertical-align:middle; word-wrap:break-word; }
+    th { background:#d9d9d9; text-align:center; font-weight:bold; }
+    td.l { background:#efefef; font-weight:bold; }
+    table.e td.l { width:23%; }
+    table.e td { width:27%; }
+    table.c td, table.c th { text-align:center; font-size:9.5pt; }
+    table.c td { height:26px; }
+    .h { font-weight:bold; margin:10px 0 4px; }
+    p { margin:6px 0; }
+    .sign { display:flex; border-top:1px solid #7f7f7f; margin-top:16px; padding-top:8px; padding-bottom:18px; font-weight:bold; }
+    .sign div { width:50%; }
+    .form { margin-top:8px; padding-top:5px; border-top:1px solid #7f7f7f; font-size:7.5pt; line-height:1.25; color:#262626; text-align:justify; page-break-inside:avoid; }
+    .foot { margin-top:6px; font-size:8.5pt; color:#595959; }
+    @media print { .noprint { display:none; } }
+    .noprint { text-align:center; margin:14px; }
+    .noprint button { background:#333; color:#fff; border:none; padding:12px 28px; font-size:15px; border-radius:8px; cursor:pointer; font-weight:bold; }
+  </style></head><body>
+  <div class="noprint"><button onclick="window.print()">🖨️ Imprimer / Enregistrer en PDF</button></div>
+  <div class="top">Brasserie des Gorges de la Méouge – Contrôle du remplissage</div>
+  <h1>Fiche de tare</h1>
+  <div class="sub">Bouteilles vides de 33 cl – mesure du ${crDate(t.date)}</div>
+  <table class="e">
+    <tr><td class="l">Date</td><td>${crDate(t.date)}</td><td class="l">Opérateur</td><td>${g(t.operateur)}</td></tr>
+    <tr><td class="l">Fournisseur des bouteilles</td><td>${g(t.fournisseur)}</td><td class="l">Date de livraison</td><td>${t.dateLivraison?crDate(t.dateLivraison):vide}</td></tr>
+    <tr><td class="l">Balance</td><td>Precia Molen Ci20 (échelon 1 g)</td><td class="l">Zéro et objet témoin</td><td>${g(t.balanceOk)}</td></tr>
+    <tr><td class="l">Bouteilles pesées</td><td>${k.nu?'Verre nu ; capsule et étiquette pesées à part':'Complètes : verre, capsule et étiquette'}</td><td class="l">Capsule et étiquette utilisées</td><td>${g(t.capsEtiq)}</td></tr>
+  </table>
+  <div class="h">Poids des bouteilles vides${k.nu?', verre nu':', avec capsule et étiquette'} (g)</div>
+  <table class="c">${lignes.join('')}</table>
+  <div class="h">Résultats</div>
+  <table class="e">${res}</table>
+  ${apart}
+  ${conclusion}
+  <div class="sign"><div>Mesure réalisée par : ${e(t.operateur||'')}</div><div>Visa du responsable, date :</div></div>
+  ${formules}
+  <div class="foot">PRO-MET-01, annexe 3 – Fiche de tare du ${crDate(t.date)}</div>
+  </body></html>`;
+  const w=window.open('','_blank');
+  if(!w){alert('Autorise les fenêtres pop-up pour imprimer.');return;}
+  w.document.write(html);
+  w.document.close();
+}
 </script>
 </body>
 </html>
