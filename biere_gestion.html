@@ -299,7 +299,7 @@ body{font-family:'Inter',sans-serif;background:var(--dark);color:var(--text);min
 <!-- CONFIG -->
 <div class="content" id="tab-config">
   <div class="section-title">⚙️ Configuration</div>
-  <div style="font-size:11px;color:var(--text-muted);margin:-8px 0 12px">Version du 07/12/2026 (v) · impression groupée des fiches de brassin, par année</div>
+  <div style="font-size:11px;color:var(--text-muted);margin:-8px 0 12px">Version du 08/12/2026 (x) · impression d'une sélection de fiches (brassins, contrôles), coût de revient</div>
   <div class="card">
     <div class="card-title">💾 Sauvegarde des données</div>
     <div id="derniere-sauvegarde" style="font-size:12px;margin-bottom:10px"></div>
@@ -748,6 +748,35 @@ body{font-family:'Inter',sans-serif;background:var(--dark);color:var(--text);min
 
     <button class="btn btn-primary" onclick="saveTare()">Enregistrer</button>
     <button class="btn btn-danger" id="ta-delete-btn" style="display:none" onclick="deleteTareFromModal()">🗑 Supprimer</button>
+  </div>
+</div>
+
+<!-- MODAL COÛT DE REVIENT D'UN BRASSIN -->
+<div class="modal-overlay" id="modal-cout">
+  <div class="modal">
+    <button class="modal-close" onclick="closeModal('modal-cout')">✕</button>
+    <div class="modal-title" id="co-title">💰 Coût de revient</div>
+    <input type="hidden" id="co-id">
+    <div class="form-group"><label class="form-label">Volume conditionné (L)</label>
+      <input type="text" class="form-input" id="co-volume" inputmode="decimal" placeholder="ex : 920" oninput="coutMajApercu()">
+      <div id="co-volume-info" style="font-size:11px;color:var(--text-muted);margin-top:4px"></div>
+    </div>
+    <div id="co-resultat"></div>
+    <button class="btn btn-primary" onclick="saveCout()">Enregistrer</button>
+    <button class="btn btn-secondary" style="margin-top:8px" onclick="openEmballagesModal()">⚙️ Prix des emballages</button>
+  </div>
+</div>
+
+<!-- MODAL PRIX DES EMBALLAGES -->
+<div class="modal-overlay" id="modal-emballages">
+  <div class="modal">
+    <button class="modal-close" onclick="closeModal('modal-emballages')">✕</button>
+    <div class="modal-title">⚙️ Prix des emballages</div>
+    <p style="font-size:12px;color:var(--text-muted);margin-bottom:12px">Coût d'emballage hors taxes pour une unité vendue : bouteille, capsule, étiquette et part du carton, ou fût et obturateur. Pour un fût réutilisable, mets 0. Une case vide compte pour 0 et le format est signalé « à compléter ».</p>
+    <div id="em-lignes"></div>
+    <button class="btn btn-secondary btn-sm" style="margin-top:4px" onclick="emballagesAjouter()">＋ Ajouter un format</button>
+    <button class="btn btn-primary" style="margin-top:12px" onclick="saveEmballages()">Enregistrer</button>
+    <button class="btn btn-secondary" style="margin-top:8px" onclick="emballagesDefaut()">↩️ Remettre les valeurs d'origine</button>
   </div>
 </div>
 
@@ -2925,9 +2954,9 @@ function recalcBrassinRecette(){
   let cout=0;
   document.querySelectorAll('#br2-etapes [data-code]').forEach(bloc=>{
     const code=bloc.dataset.code;
-    const qte=[...bloc.querySelectorAll('.br2-qte')].reduce((s,i)=>s+(parseFloat(i.value)||0),0);
-    const info=matParCode(code);
-    if(info){const prix=prixIngredient(info.mat);if(prix!=null)cout+=qte*prix;}
+    const lgs=[...bloc.querySelectorAll('.br2-ligne')];
+    if(lgs.length)lgs.forEach(l=>{const q=parseFloat((l.querySelector('.br2-qte')||{}).value)||0,sl=l.querySelector('.br2-lot'),p=coutPrixLigne(code,sl?sl.value:null,null);if(p.prix!=null)cout+=q*p.prix;});
+    else{const qte=[...bloc.querySelectorAll('.br2-qte')].reduce((s,i)=>s+(parseFloat(i.value)||0),0);const p=coutPrixLigne(code,null,null);if(p.prix!=null)cout+=qte*p.prix;}
   });
   const vol=parseFloat(document.getElementById('br2-volume').value)||1000;
   const el=document.getElementById('br2-cout');
@@ -2989,6 +3018,7 @@ function validerBrassinRecette(){
     stockDeduit:true,
     depuisRecette:true
   };
+  if(ancien){if(ancien.volumeConditionne!=null)brassin.volumeConditionne=ancien.volumeConditionne;if(ancien.cout)brassin.cout=ancien.cout;}
   // Déduire le stock du nouveau
   alertes=deduireStockBrassin(brassin,1);
   if(bid)state.brassins=state.brassins.map(x=>x.id===bid?brassin:x);
@@ -3912,7 +3942,7 @@ function renderBrassins(){
   if(!bs.length){
     html+='<div style="color:var(--text-muted);font-size:13px;text-align:center;padding:24px">Aucun brassin. Lance un brassin depuis l\'onglet 📖 Recettes.</div>';
   }else{
-    html+=blocImpressionGroupee();
+    html+=blocImpressionGroupee()+selBarre('brassins');
     html+=bs.map(br=>{
       const nbIngr=br.depuisRecette?new Set((br.ingredients||[]).map(i=>i.etape+'|'+i.code)).size:((br.malts?.length||0)+(br.houblons?.length||0)+(br.epices?.length||0));
       const editBtn=br.depuisRecette
@@ -3920,7 +3950,7 @@ function renderBrassins(){
         :`<button class="icon-btn" onclick="openBrassinModal('${br.id}')">✏️</button>`;
       return `<div class="cmd-item">
         <div class="cmd-top"><div class="cmd-client">${br.nom}${br.biere?' · La '+br.biere:''}</div>
-          <div style="display:flex">${editBtn}
+          <div style="display:flex;align-items:center">${selCase('brassins',br.id)}${editBtn}
           <button class="icon-btn" onclick="deleteBrassin('${br.id}')">🗑</button></div></div>
         <div class="cmd-date">${br.date?'Brassé le '+fmtDate(br.date):''}${br.volume?' · '+br.volume+'L':''}</div>
         <div class="tags">
@@ -3931,7 +3961,8 @@ function renderBrassins(){
           ${br.densiteFinale?`<span class="tag tag-tireuse">DF ${br.densiteFinale}</span>`:''}
           <span class="tag tag-liv">${nbIngr} ingrédient(s)</span>
         </div>
-        <button class="btn btn-secondary btn-sm" style="margin-top:8px;width:100%" onclick="imprimerBrassin('${br.id}')">📄 Imprimer / PDF (A4)</button>
+        ${coutResume(br)}
+        <div style="display:flex;gap:8px;margin-top:8px"><button class="btn btn-secondary btn-sm" style="flex:1" onclick="imprimerBrassin('${br.id}')">📄 Imprimer / PDF (A4)</button><button class="btn btn-secondary btn-sm" style="flex:1" onclick="openCoutModal('${br.id}')">💰 Coût de revient</button></div>
       </div>`;
     }).join('');
   }
@@ -4039,14 +4070,11 @@ function ficheBrassinCorps(br,imgLogo){
   }
 
   // Coût de revient
-  let cout=0;
-  if(br.depuisRecette&&Array.isArray(br.ingredients)){
-    br.ingredients.forEach(ing=>{const info=matParCode(ing.code);if(info){const prix=prixIngredient(info.mat);if(prix!=null)cout+=(parseFloat(ing.qte)||0)*prix;}});
-  }
+  const kc=coutBrassin(br),cout=kc.matieres;
   const vol=br.volume||1000;
   const coutHtml=cout>0?`<div class="side-title">💰 Coût matières</div>
     <div class="side-line"><span>Total</span><span><b>${cout.toFixed(2)} €</b></span></div>
-    <div class="side-line"><span>Au litre</span><span>${(cout/vol).toFixed(3)} €/L</span></div>`:'';
+    ${kc.parLitre!=null?`<div class="side-line"><span>Au litre${kc.surConditionne?' conditionné':''}</span><span>${kc.parLitre.toFixed(3)} €/L</span></div>`:''}`:'';
 
   return `<div class="header">
     <div class="brand">${imgLogo}<span class="txt">Brasserie Méouge</span></div>
@@ -4138,11 +4166,15 @@ function blocImpressionGroupee(){
   opts+=`<option value="toutes"${a==='toutes'?' selected':''}>Toutes</option>`;
   return `<div style="display:flex;gap:8px;align-items:stretch;margin-bottom:10px">
       <select class="form-select" id="annee-impression" style="width:auto;flex:0 0 auto;padding:6px 8px;font-size:12px" title="Année des fiches à imprimer" onchange="choisirAnneeImpression(this.value)">${opts}</select>
-      <button class="btn btn-secondary btn-sm" id="btn-impression-groupee" style="flex:1" title="Toutes les fiches choisies dans un seul document, une par page" onclick="imprimerTousBrassins()">🖨️ Imprimer les ${n} fiche${n>1?'s':''}${libelleAnneeImpression(a)}</button>
+      <button class="btn btn-secondary btn-sm" id="btn-impression-groupee" style="flex:1" title="Toutes les fiches choisies dans un seul document, une par page" onclick="imprimerTousBrassins()">🖨️ Imprimer ${n>1?'les '+n+' fiches':'la fiche'}${libelleAnneeImpression(a)}</button>
     </div>`;
 }
 function imprimerTousBrassins(){
-  const a=anneeImpressionCourante(),bs=brassinsPourImpression(a),quoi=libelleAnneeImpression(a);
+  const a=anneeImpressionCourante();
+  imprimerBrassinsListe(brassinsPourImpression(a),libelleAnneeImpression(a));
+}
+// Une liste de fiches de brassin dans un seul document (année choisie, ou fiches cochées)
+function imprimerBrassinsListe(bs,quoi){
   if(!bs.length){alert('Aucun brassin à imprimer.');return;}
   const w=window.open('','_blank');
   if(!w){alert('Autorise les fenêtres pop-up pour imprimer.');return;}
@@ -4310,6 +4342,7 @@ function saveBrassin(){
     levures:getIngrLignes('br-levures-lignes'),
     stockDeduit:false
   };
+  if(id){const _a=state.brassins.find(x=>x.id===id);if(_a){if(_a.volumeConditionne!=null)obj.volumeConditionne=_a.volumeConditionne;if(_a.cout)obj.cout=_a.cout;}}
   let alertes=[];
   if(id){
     // Modification : réintégrer l'ancien stock puis déduire le nouveau
@@ -5106,7 +5139,7 @@ function crBadge(k){
 // ---------- Liste des contrôles (sous-onglet de Brassage)
 function renderControles(){
   const cs=crTous().sort((a,b)=>(b.date||'').localeCompare(a.date||'')||String(a.lot||'').localeCompare(String(b.lot||'')));
-  let html=`<button class="btn btn-primary" style="margin-bottom:12px" onclick="openControleModal()">＋ Nouveau contrôle de remplissage</button>`+renderTaresBloc();
+  let html=`<button class="btn btn-primary" style="margin-bottom:12px" onclick="openControleModal()">＋ Nouveau contrôle de remplissage</button>`+renderTaresBloc()+selBarre('controles');
   if(!cs.length){
     html+='<div style="color:var(--text-muted);font-size:13px;text-align:center;padding:24px">Aucun contrôle enregistré.</div>';
   }else{
@@ -5115,7 +5148,7 @@ function renderControles(){
       const titre=crEsc(c.nom||(c.biere?'La '+c.biere:'Bière'));
       return `<div class="cmd-item">
         <div class="cmd-top"><div class="cmd-client">${titre}${c.lot?' · Lot '+crEsc(c.lot):''}</div>
-          <div style="display:flex"><button class="icon-btn" onclick="openControleModal('${c.id}')">✏️</button>
+          <div style="display:flex;align-items:center">${selCase('controles',c.id)}<button class="icon-btn" onclick="openControleModal('${c.id}')">✏️</button>
           <button class="icon-btn" onclick="deleteControle('${c.id}')">🗑</button></div></div>
         <div class="cmd-date">${c.type==='stock'?'Contrôle sur stock du ':'Tirage du '}${crDate(c.date)||'—'}${c.produites?' · '+c.produites+' bouteilles':''}</div>
         <div class="tags">
@@ -5293,9 +5326,8 @@ function deleteControleFromModal(){
 }
 
 // ---------- Fiche A4 (impression ou PDF)
-function imprimerControle(id){
-  const c=crTrouver(id);
-  if(!c)return;
+// Corps d'une fiche de contrôle (sans l'en-tête de page ni le bouton), pour une fiche seule ou plusieurs à la suite
+function crFicheCorps(c){
   const k=crCalc(c),stock=c.type==='stock';
   const e=crEsc,vide='&nbsp;';
   const nom=c.nom||(c.biere?'La '+c.biere:'');
@@ -5400,10 +5432,22 @@ function imprimerControle(id){
   }
   fo.push('Moyenne : x̄ = Σx / n. Écart-type : s = √[ Σ(x − x̄)² / (n − 1) ] (arrêté du 20/10/1978, art. 8.3 et 8.4). Volume moyen = (x̄ − T) / ρ. '+crit);
   const formules=`<div class="form"><b>Formules de calcul.</b> ${fo.join(' ')}<br>Textes de référence : décret n° 78-166 du 31/01/1978 ; arrêté du 20/10/1978 ; guide de bonnes pratiques de la DGCCRF (BOCCRF, juillet 2014) ; procédure PRO-MET-01, § 4, 7 et 8.4.</div>`;
-  const html=`<!DOCTYPE html><html lang="fr"><head><meta charset="UTF-8">
-  <title>Fiche de contrôle du remplissage – ${e(nom)} – lot ${e(c.lot||'')} – ${crDate(c.date)}</title>
-  <style>
-    @page { size: A4 portrait; margin: 1.2cm 1.8cm; }
+  return `<div class="top">Brasserie des Gorges de la Méouge – Contrôle du remplissage</div>
+  <h1>Fiche de contrôle du remplissage</h1>
+  <div class="sub">${sousTitre}</div>
+  <table class="e">${entete}</table>
+  ${tirage}
+  ${cartons}
+  ${resultats}
+  ${ensemble}
+  ${eau}
+  ${decision}
+  <div class="obs"><b>${stock?'Niveau observé et remarques :':'Actions et observations :'}</b> ${e(c.obs||'')}</div>
+  <div class="sign"><div>Contrôle réalisé par : ${e(c.controleur||'')}</div><div>Visa du responsable, date :</div></div>
+  ${formules}
+  <div class="foot">PRO-MET-01${stock?'':', annexe 2'} – ${e(nom)}, lot ${e(c.lot||'')}, ${quoi} ${crDate(c.date)}</div>`;
+}
+const CR_STYLE_FICHE=`    @page { size: A4 portrait; margin: 1.2cm 1.8cm; }
     * { box-sizing:border-box; }
     body { font-family: Calibri, Carlito, Arial, Helvetica, sans-serif; color:#000; font-size:10.5pt; line-height:1.25; max-width:17.3cm; margin:0 auto; }
     .top { font-size:8.5pt; color:#595959; text-align:right; border-bottom:1px solid #7f7f7f; padding-bottom:4px; margin-bottom:10px; }
@@ -5429,27 +5473,39 @@ function imprimerControle(id){
     @media print { .noprint { display:none; } }
     .noprint { text-align:center; margin:14px; }
     .noprint button { background:#333; color:#fff; border:none; padding:12px 28px; font-size:15px; border-radius:8px; cursor:pointer; font-weight:bold; }
-  </style></head><body>
-  <div class="noprint"><button onclick="window.print()">🖨️ Imprimer / Enregistrer en PDF</button></div>
-  <div class="top">Brasserie des Gorges de la Méouge – Contrôle du remplissage</div>
-  <h1>Fiche de contrôle du remplissage</h1>
-  <div class="sub">${sousTitre}</div>
-  <table class="e">${entete}</table>
-  ${tirage}
-  ${cartons}
-  ${resultats}
-  ${ensemble}
-  ${eau}
-  ${decision}
-  <div class="obs"><b>${stock?'Niveau observé et remarques :':'Actions et observations :'}</b> ${e(c.obs||'')}</div>
-  <div class="sign"><div>Contrôle réalisé par : ${e(c.controleur||'')}</div><div>Visa du responsable, date :</div></div>
-  ${formules}
-  <div class="foot">PRO-MET-01${stock?'':', annexe 2'} – ${e(nom)}, lot ${e(c.lot||'')}, ${quoi} ${crDate(c.date)}</div>
-  </body></html>`;
+`;
+function crFicheTitre(c){const nom=c.nom||(c.biere?'La '+c.biere:'');return `Fiche de contrôle du remplissage – ${crEsc(nom)} – lot ${crEsc(c.lot||'')} – ${crDate(c.date)}`;}
+// Ouvre une page d'impression avec une ou plusieurs fiches de contrôle, une par page
+function crOuvrirFiches(cs,titre){
+  if(!cs.length){alert('Aucune fiche de contrôle à imprimer.');return;}
   const w=window.open('','_blank');
   if(!w){alert('Autorise les fenêtres pop-up pour imprimer.');return;}
+  const n=cs.length,seule=n===1;
+  const html=`<!DOCTYPE html><html lang="fr"><head><meta charset="UTF-8">
+  <title>${titre}</title>
+  <style>
+${CR_STYLE_FICHE}${seule?'':`    /* Une fiche par page */
+    .fiche-controle { break-after:page; page-break-after:always; }
+    .fiche-controle:last-child { break-after:auto; page-break-after:auto; }
+    .noprint .aide { font-size:12px; color:#666; margin-top:8px; }
+    @media screen { .fiche-controle { margin-bottom:30px; padding-bottom:30px; border-bottom:2px dashed #7f7f7f; } .fiche-controle:last-child { border-bottom:none; } }
+`}  </style></head><body>
+  <div class="noprint"><button onclick="window.print()">🖨️ Imprimer / Enregistrer en PDF${seule?'':' — '+n+' fiches'}</button>${seule?'':'<div class="aide">Une fiche par page, de la plus ancienne à la plus récente. Pour une feuille par fiche, choisis « Recto » dans la fenêtre d\'impression.</div>'}</div>
+  ${seule?crFicheCorps(cs[0]):cs.map(c=>'<div class="fiche-controle">'+crFicheCorps(c)+'</div>').join('\n')}
+  </body></html>`;
   w.document.write(html);
   w.document.close();
+}
+function imprimerControle(id){
+  const c=crTrouver(id);
+  if(!c)return;
+  crOuvrirFiches([c],crFicheTitre(c));
+}
+// Fiches de contrôle cochées dans la liste, de la plus ancienne à la plus récente
+function imprimerControlesChoisis(){
+  const sel=selEns('controles');
+  const cs=crTous().filter(c=>sel.has(c.id)).sort((a,b)=>(a.date||'').localeCompare(b.date||'')||String(a.lot||'').localeCompare(String(b.lot||'')));
+  crOuvrirFiches(cs,cs.length===1?crFicheTitre(cs[0]):'Fiches de contrôle du remplissage (sélection) ('+cs.length+')');
 }
 
 // ---------- Pesées déjà faites : fournies avec l'appli, hors des données synchronisées
@@ -5710,6 +5766,230 @@ function imprimerTare(id){
   if(!w){alert('Autorise les fenêtres pop-up pour imprimer.');return;}
   w.document.write(html);
   w.document.close();
+}
+
+// ===== COÛT DE REVIENT D'UN BRASSIN =====
+// Matières : chaque ingrédient est compté au prix du lot réellement utilisé dans le brassin.
+// Volume : le coût par litre se calcule sur le volume conditionné (pertes déduites), saisi par brassin.
+// Emballages : un coût par format de vente, figé sur le brassin quand son coût est enregistré.
+// Valeurs d'origine : dernières factures connues au 07/12/2026 (bouteilles et cartons de septembre 2026,
+// étiquettes de juillet 2026, capsules de 2022), consigne des palettes et intercalaires déduite.
+const COUT_FORMATS_DEFAUT=[
+  {id:'b33c12',nom:'Bouteille 33 cl (carton de 12)',litres:0.33,emballage:0.2489,note:'bouteille 0,1448 + capsule 0,0140 + étiquette 0,0550 + carton 0,0351'},
+  {id:'b33c24',nom:'Bouteille 33 cl (carton de 24)',litres:0.33,emballage:0.2360,note:'bouteille 0,1448 + capsule 0,0140 + étiquette 0,0550 + carton 0,0222'},
+  {id:'b75c6',nom:'Bouteille 75 cl (carton de 6)',litres:0.75,emballage:0.5496,note:'bouteille 0,3843 + capsule 0,0140 + étiquette 0,0865 + carton 0,0648'},
+  {id:'inox20',nom:'Fût Inox 20 L',litres:20,emballage:0,note:'fût réutilisable'},
+  {id:'inox30',nom:'Fût Inox 30 L',litres:30,emballage:0,note:'fût réutilisable'},
+  {id:'keg10',nom:'Keg 10 L',litres:10,emballage:null,note:''}
+];
+function coutFormats(){return (Array.isArray(state.coutFormats)&&state.coutFormats.length)?state.coutFormats:COUT_FORMATS_DEFAUT;}
+function coutNombre(v){
+  const n=parseFloat(String(v==null?'':v).replace(/\s/g,'').replace(',','.'));
+  return isNaN(n)?null:n;
+}
+function coutEur(x,d=2){return (x==null||isNaN(x))?'—':crFr(x,d)+' €';}
+// Prix d'un ingrédient : celui du lot utilisé ; à défaut, le prix moyen de la matière (signalé)
+function coutPrixLigne(code,lotId,lotNum){
+  const info=matParCode(code);
+  if(!info)return {nom:code,unite:'',prix:null,source:null,lot:lotNum||''};
+  const m=info.mat,lots=m.lots||[];
+  const lot=(lotId?lots.find(l=>l.id===lotId):null)||(lotNum?lots.find(l=>l.lot===lotNum):null)||null;
+  let prix=null,source=null;
+  if(lot&&coutNombre(lot.prix)!=null){prix=coutNombre(lot.prix);source='lot';}
+  else{const p=prixIngredient(m);if(p!=null&&!isNaN(p)){prix=+p;source='moyen';}}
+  return {nom:(m.nom&&m.nom!==code)?m.nom:code,unite:m.unite||'',prix,source,lot:lot?lot.lot:(lotNum||'')};
+}
+// volSaisi (facultatif) : volume conditionné en cours de saisie ; actualiser : reprendre les prix d'emballage actuels
+function coutBrassin(br,volSaisi,actualiser){
+  const lignes=[];
+  const ajouter=(code,lotId,lotNum,qte)=>{
+    const q=coutNombre(qte);if(!q)return;
+    const p=coutPrixLigne(code,lotId,lotNum);
+    lignes.push(Object.assign(p,{qte:q,montant:p.prix!=null?q*p.prix:null}));
+  };
+  if(br.depuisRecette&&Array.isArray(br.ingredients))br.ingredients.forEach(i=>ajouter(i.code,i.lotId,i.lot,i.qte));
+  else ['malts','houblons','epices','levures'].forEach(k=>(br[k]||[]).forEach(x=>ajouter(x.id,null,null,x.qte)));
+  const matieres=lignes.reduce((s,l)=>s+(l.montant||0),0);
+  const sansPrix=lignes.filter(l=>l.prix==null).length,moyens=lignes.filter(l=>l.source==='moyen').length;
+  const volBrasse=coutNombre(br.volume),volCond=volSaisi!==undefined?coutNombre(volSaisi):coutNombre(br.volumeConditionne);
+  const surConditionne=!!(volCond&&volCond>0),volume=surConditionne?volCond:(volBrasse||null);
+  const parLitre=(volume&&matieres>0)?matieres/volume:null;
+  const fige=!actualiser&&!!(br.cout&&Array.isArray(br.cout.formats)&&br.cout.formats.length);
+  const formats=(fige?br.cout.formats:coutFormats()).map(f=>{
+    const emb=coutNombre(f.emballage),biere=parLitre!=null?parLitre*f.litres:null;
+    return {nom:f.nom,litres:f.litres,emballage:emb,aCompleter:emb==null,biere,total:biere!=null?biere+(emb||0):null};
+  });
+  return {lignes,matieres,sansPrix,moyens,volBrasse,volCond,volume,surConditionne,parLitre,formats,fige,dateFige:fige?br.cout.date:null};
+}
+// Ligne de résumé sur la carte d'un brassin
+function coutResume(br){
+  const k=coutBrassin(br);
+  if(!k.lignes.length||!(k.matieres>0))return '';
+  let t=`💰 Matières ${coutEur(k.matieres)}`;
+  if(k.parLitre!=null)t+=` · ${crFr(k.parLitre,3)} €/L${k.surConditionne?'':' sur le volume brassé'}`;
+  const f=k.formats[0];
+  if(k.surConditionne&&f&&f.total!=null)t+=` · ${crEsc(f.nom.replace(/\s*\(.*$/,''))} : ${coutEur(f.total,3)}`;
+  const al=[];
+  if(k.sansPrix)al.push(k.sansPrix+' ingrédient'+(k.sansPrix>1?'s':'')+' sans prix');
+  if(k.moyens)al.push(k.moyens+' au prix moyen');
+  return `<div class="cout-resume" style="font-size:12px;color:var(--text-muted);margin-top:6px">${t}${al.length?' · ⚠️ '+al.join(', '):''}</div>`;
+}
+let coutActualiser=false;
+function openCoutModal(id){
+  const br=state.brassins.find(x=>x.id===id);
+  if(!br)return;
+  coutActualiser=false;
+  document.getElementById('co-id').value=id;
+  document.getElementById('co-title').textContent='💰 Coût de revient · '+br.nom;
+  document.getElementById('co-volume').value=br.volumeConditionne!=null?String(br.volumeConditionne).replace('.',','):'';
+  coutMajApercu();
+  document.getElementById('modal-cout').classList.add('open');
+}
+function coutReprendrePrix(){coutActualiser=true;coutMajApercu();}
+function coutMajApercu(){
+  const br=state.brassins.find(x=>x.id===document.getElementById('co-id').value);
+  if(!br)return;
+  const k=coutBrassin(br,document.getElementById('co-volume').value,coutActualiser);
+  document.getElementById('co-volume-info').textContent='Le volume réellement mis en bouteilles et en fûts, pertes déduites'+(k.volBrasse?' (volume brassé : '+crFr(k.volBrasse,0)+' L).':'.');
+  const cell='padding:4px 6px;border-bottom:1px solid var(--border);font-size:12px;vertical-align:top';
+  let h='<div style="font-size:13px;font-weight:700;color:var(--amber-light);margin:10px 0 6px">🌾 Matières, au prix du lot utilisé</div>';
+  if(!k.lignes.length)h+='<div class="alert alert-orange" style="font-size:12px">Aucun ingrédient enregistré sur ce brassin.</div>';
+  else{
+    h+='<table style="width:100%;border-collapse:collapse">';
+    k.lignes.forEach(l=>{
+      const prix=l.prix==null?'⚠️ sans prix':crFr(l.prix,l.prix<10?3:2)+' €/'+crEsc(l.unite||'u')+(l.source==='moyen'?' ⚠️ prix moyen':'');
+      h+=`<tr><td style="${cell}"><b>${crEsc(l.nom)}</b><br><span style="color:var(--text-muted)">${crFr(l.qte,l.qte<10?3:1)} ${crEsc(l.unite)}${l.lot?' · lot '+crEsc(l.lot):''} · ${prix}</span></td>
+        <td style="${cell};text-align:right;white-space:nowrap">${l.montant!=null?coutEur(l.montant):'—'}</td></tr>`;
+    });
+    h+=`<tr><td style="${cell};border-bottom:none"><b>Total matières</b></td><td style="${cell};border-bottom:none;text-align:right;white-space:nowrap"><b>${coutEur(k.matieres)}</b></td></tr></table>`;
+    if(k.sansPrix)h+=`<div class="alert alert-orange" style="font-size:12px;margin-top:8px">⚠️ ${k.sansPrix} ingrédient${k.sansPrix>1?'s':''} sans prix : le total est incomplet. Ajoute le prix du lot dans 📦 Matières.</div>`;
+    if(k.moyens)h+=`<div class="alert alert-orange" style="font-size:12px;margin-top:8px">⚠️ ${k.moyens} ingrédient${k.moyens>1?'s comptés':' compté'} au prix moyen de la matière, faute de lot ou de prix sur le lot.</div>`;
+  }
+  if(k.parLitre!=null){
+    h+=k.surConditionne
+      ?`<div class="alert alert-green" id="co-litre" style="font-size:13px;margin-top:10px">Coût matières : <b>${crFr(k.parLitre,3)} €/L</b> conditionné (${coutEur(k.matieres)} pour ${crFr(k.volCond,k.volCond%1?1:0)} L).</div>`
+      :`<div class="alert alert-orange" id="co-litre" style="font-size:13px;margin-top:10px">Coût matières provisoire : <b>${crFr(k.parLitre,3)} €/L</b>, calculé sur le volume brassé. Saisis le volume conditionné pour le coût réel.</div>`;
+    h+='<div style="font-size:13px;font-weight:700;color:var(--amber-light);margin:14px 0 6px">📦 Par unité vendue</div><table id="co-formats" style="width:100%;border-collapse:collapse">';
+    h+=`<tr><td style="${cell};color:var(--text-muted)">Format</td><td style="${cell};text-align:right;color:var(--text-muted)">Bière</td><td style="${cell};text-align:right;color:var(--text-muted)">Emballage</td><td style="${cell};text-align:right;color:var(--text-muted)">Total</td></tr>`;
+    k.formats.forEach(f=>{
+      const d=f.litres>=5?2:3;
+      h+=`<tr><td style="${cell}">${crEsc(f.nom)}</td><td style="${cell};text-align:right;white-space:nowrap">${coutEur(f.biere,d)}</td>
+        <td style="${cell};text-align:right;white-space:nowrap">${f.aCompleter?'à compléter':coutEur(f.emballage,d)}</td>
+        <td style="${cell};text-align:right;white-space:nowrap"><b>${coutEur(f.total,d)}</b></td></tr>`;
+    });
+    h+='</table>';
+    if(k.fige)h+=`<div style="font-size:11px;color:var(--text-muted);margin-top:6px">Prix d'emballage figés le ${crDate(k.dateFige)}. <a href="#" onclick="coutReprendrePrix();return false" style="color:var(--amber-light)">Reprendre les prix actuels</a></div>`;
+    else if(br.cout)h+='<div style="font-size:11px;color:var(--text-muted);margin-top:6px">Prix d\'emballage actuels : ils seront figés à l\'enregistrement.</div>';
+  }
+  h+='<div style="font-size:11px;color:var(--text-muted);margin:10px 0 12px">Montants hors taxes. Non compris : énergie, eau, produits de nettoyage, main-d\'œuvre, droits d\'accise.</div>';
+  document.getElementById('co-resultat').innerHTML=h;
+}
+function saveCout(){
+  const br=state.brassins.find(x=>x.id===document.getElementById('co-id').value);
+  if(!br)return;
+  const txt=document.getElementById('co-volume').value.trim(),v=coutNombre(txt);
+  if(txt&&(v==null||v<=0)){alert('Volume conditionné : saisis un nombre de litres, par exemple 920.');return;}
+  if(v!=null&&coutNombre(br.volume)&&v>coutNombre(br.volume)*1.05&&!confirm('Le volume conditionné ('+crFr(v,0)+' L) dépasse le volume brassé ('+crFr(coutNombre(br.volume),0)+' L). Enregistrer quand même ?'))return;
+  if(v==null){delete br.volumeConditionne;delete br.cout;}
+  else{
+    br.volumeConditionne=v;
+    // les prix d'emballage sont figés au premier enregistrement, ou à la demande (« Reprendre les prix actuels »)
+    if(coutActualiser||!(br.cout&&Array.isArray(br.cout.formats)&&br.cout.formats.length))
+      br.cout={date:todayStr(),formats:coutFormats().map(f=>({nom:f.nom,litres:f.litres,emballage:coutNombre(f.emballage)}))};
+  }
+  save();closeModal('modal-cout');if(brassageSubTab==='brassins')renderBrassins();
+}
+// ----- Prix des emballages -----
+function emballagesLigne(f){
+  const v=x=>x==null?'':String(x).replace('.',',');
+  return `<div class="em-ligne" data-id="${crEsc(f.id||'')}" data-note="${crEsc(f.note||'')}" style="border:1px solid var(--border);border-radius:10px;padding:8px;margin-bottom:8px">
+    <div style="display:flex;gap:6px;align-items:center"><input type="text" class="form-input em-nom" value="${crEsc(f.nom||'')}" placeholder="Format (ex : Keg 5 L)" style="flex:1">
+      <button type="button" class="remove-biere-btn" onclick="this.closest('.em-ligne').remove()">✕</button></div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:6px">
+      <div><label style="font-size:10px;color:var(--text-muted)">Contenance (L)</label><input type="text" inputmode="decimal" class="form-input em-litres" value="${v(f.litres)}"></div>
+      <div><label style="font-size:10px;color:var(--text-muted)">Emballage (€ HT par unité)</label><input type="text" inputmode="decimal" class="form-input em-cout" value="${v(f.emballage)}" placeholder="à compléter"></div>
+    </div>${f.note?`<div style="font-size:11px;color:var(--text-muted);margin-top:4px">${crEsc(f.note)}</div>`:''}
+  </div>`;
+}
+function openEmballagesModal(){
+  document.getElementById('em-lignes').innerHTML=coutFormats().map(emballagesLigne).join('');
+  document.getElementById('modal-emballages').classList.add('open');
+}
+function emballagesAjouter(){document.getElementById('em-lignes').insertAdjacentHTML('beforeend',emballagesLigne({id:'',nom:'',litres:null,emballage:null,note:''}));}
+function emballagesDefaut(){
+  if(!confirm('Remettre les formats et les prix d\'origine (factures connues au 07/12/2026) ?'))return;
+  document.getElementById('em-lignes').innerHTML=COUT_FORMATS_DEFAUT.map(emballagesLigne).join('');
+}
+function saveEmballages(){
+  const formats=[];let erreur='';
+  document.querySelectorAll('#em-lignes .em-ligne').forEach((d,i)=>{
+    const nom=d.querySelector('.em-nom').value.trim(),litres=coutNombre(d.querySelector('.em-litres').value),ct=d.querySelector('.em-cout').value.trim(),emb=coutNombre(ct);
+    if(!nom&&litres==null&&!ct)return;
+    if(!nom)erreur=erreur||'Un format n\'a pas de nom.';
+    else if(litres==null||litres<=0)erreur=erreur||'« '+nom+' » : indique la contenance en litres (0,33 pour une bouteille de 33 cl).';
+    else if(ct&&(emb==null||emb<0))erreur=erreur||'« '+nom+' » : le coût d\'emballage doit être un nombre.';
+    const def=COUT_FORMATS_DEFAUT.find(x=>x.id===d.dataset.id);
+    // la note d'origine ne reste que si le prix d'origine est inchangé
+    formats.push({id:d.dataset.id||('fmt'+Date.now()+i),nom,litres,emballage:ct?emb:null,note:(def&&def.emballage===emb)?(d.dataset.note||''):''});
+  });
+  if(erreur){alert(erreur);return;}
+  if(!formats.length){alert('Garde au moins un format.');return;}
+  state.coutFormats=formats;
+  save();closeModal('modal-emballages');
+  if(document.getElementById('modal-cout').classList.contains('open'))coutMajApercu();
+  if(brassageSubTab==='brassins')renderBrassins();
+}
+// le coût du formulaire de brassin suit le lot choisi sur chaque ligne
+document.addEventListener('change',e=>{if(e.target&&e.target.classList&&e.target.classList.contains('br2-lot'))recalcBrassinRecette();});
+
+// ===== IMPRESSION D'UNE SÉLECTION : fiches de brassin et fiches de contrôle cochées dans leur liste =====
+// La sélection vit le temps de la session : elle n'est ni enregistrée ni synchronisée.
+function selEns(quoi){
+  window.__selImpr=window.__selImpr||{brassins:new Set(),controles:new Set()};
+  return window.__selImpr[quoi];
+}
+function selListe(quoi){return quoi==='brassins'?state.brassins:crTous();}
+// Case à cocher dans l'en-tête d'une carte (inutile tant qu'il n'y a qu'une fiche)
+function selCase(quoi,id){
+  if(selListe(quoi).length<2)return '';
+  return `<label class="sel-impr" title="Cocher pour l'imprimer avec la sélection" style="display:flex;align-items:center;gap:3px;margin-right:6px;font-size:13px;cursor:pointer"><input type="checkbox" class="sel-case" data-quoi="${quoi}" data-id="${id}"${selEns(quoi).has(id)?' checked':''} onchange="selCocher('${quoi}','${id}',this.checked)" style="width:18px;height:18px;accent-color:var(--amber);margin:0">🖨️</label>`;
+}
+function selCocher(quoi,id,on){
+  if(on)selEns(quoi).add(id);else selEns(quoi).delete(id);
+  selMajBarre(quoi);
+}
+function selBarreContenu(quoi){
+  const n=selEns(quoi).size;
+  if(!n)return '<div style="font-size:11px;color:var(--text-muted)">Pour imprimer seulement certaines fiches, coche la case 🖨️ de chacune.</div>';
+  return `<div style="display:flex;gap:8px;align-items:stretch"><button class="btn btn-primary btn-sm" id="btn-sel-${quoi}" style="flex:1" onclick="selImprimer('${quoi}')">🖨️ Imprimer la sélection : ${n} fiche${n>1?'s':''}</button><button class="btn btn-secondary btn-sm" style="flex:0 0 auto;width:auto;padding:6px 10px" onclick="selVider('${quoi}')">Tout décocher</button></div>`;
+}
+// La barre reste visible en haut de l'écran pendant qu'on fait défiler la liste, dès qu'une fiche est cochée
+function selBarreStyle(quoi){
+  if(!selEns(quoi).size)return 'margin-bottom:10px';
+  const h=(document.querySelector('.topbar')||{}).offsetHeight||0;
+  return `margin-bottom:10px;position:sticky;top:${h}px;z-index:50;background:var(--dark);padding:6px 0`;
+}
+function selBarre(quoi){
+  if(selListe(quoi).length<2)return '';
+  // une fiche supprimée entre-temps sort de la sélection
+  const ids=new Set(selListe(quoi).map(x=>x.id));
+  [...selEns(quoi)].forEach(i=>{if(!ids.has(i))selEns(quoi).delete(i);});
+  return `<div id="sel-barre-${quoi}" style="${selBarreStyle(quoi)}">${selBarreContenu(quoi)}</div>`;
+}
+function selMajBarre(quoi){
+  const d=document.getElementById('sel-barre-'+quoi);
+  if(d){d.style.cssText=selBarreStyle(quoi);d.innerHTML=selBarreContenu(quoi);}
+}
+function selVider(quoi){
+  selEns(quoi).clear();
+  document.querySelectorAll('.sel-case[data-quoi="'+quoi+'"]').forEach(c=>{c.checked=false;});
+  selMajBarre(quoi);
+}
+function selImprimer(quoi){
+  if(quoi==='brassins'){
+    const sel=selEns('brassins');
+    imprimerBrassinsListe(brassinsPourImpression('toutes').filter(b=>sel.has(b.id)),' (sélection)');
+  }else imprimerControlesChoisis();
 }
 </script>
 </body>
