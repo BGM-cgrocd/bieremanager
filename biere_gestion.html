@@ -299,7 +299,7 @@ body{font-family:'Inter',sans-serif;background:var(--dark);color:var(--text);min
 <!-- CONFIG -->
 <div class="content" id="tab-config">
   <div class="section-title">⚙️ Configuration</div>
-  <div style="font-size:11px;color:var(--text-muted);margin:-8px 0 12px">Version du 08/12/2026 (x) · impression d'une sélection de fiches (brassins, contrôles), coût de revient</div>
+  <div style="font-size:11px;color:var(--text-muted);margin:-8px 0 12px">Version du 08/12/2026 (y) · bilan matières par année (Brassage, sous-onglet Bilan)</div>
   <div class="card">
     <div class="card-title">💾 Sauvegarde des données</div>
     <div id="derniere-sauvegarde" style="font-size:12px;margin-bottom:10px"></div>
@@ -2639,12 +2639,14 @@ function renderBrassage(){
       <button class="btn ${brassageSubTab==='matieres'?'btn-primary':'btn-secondary'} btn-sm" style="flex:1;margin:0;padding:9px 3px;font-size:11px" onclick="setBrassageSub('matieres')">📦 Matières</button>
       <button class="btn ${brassageSubTab==='calcul'?'btn-primary':'btn-secondary'} btn-sm" style="flex:1;margin:0;padding:9px 3px;font-size:11px" onclick="setBrassageSub('calcul')">🌿 Houblons</button>
       <button class="btn ${brassageSubTab==='controle'?'btn-primary':'btn-secondary'} btn-sm" style="flex:1;margin:0;padding:9px 3px;font-size:11px" onclick="setBrassageSub('controle')">⚖️ Contrôle</button>
+      <button class="btn ${brassageSubTab==='bilan'?'btn-primary':'btn-secondary'} btn-sm" style="flex:1;margin:0;padding:9px 3px;font-size:11px" onclick="setBrassageSub('bilan')">📊 Bilan</button>
     </div>
     <div id="brassage-sub"></div>`;
   if(brassageSubTab==='brassins')renderBrassins();
   else if(brassageSubTab==='recettes')renderRecettes();
   else if(brassageSubTab==='calcul')renderCalculHoublon();
   else if(brassageSubTab==='controle')renderControles();
+  else if(brassageSubTab==='bilan')renderBilan();
   else renderMatieres();
 }
 function setBrassageSub(t){brassageSubTab=t;renderBrassage();}
@@ -5990,6 +5992,142 @@ function selImprimer(quoi){
     const sel=selEns('brassins');
     imprimerBrassinsListe(brassinsPourImpression('toutes').filter(b=>sel.has(b.id)),' (sélection)');
   }else imprimerControlesChoisis();
+}
+
+// ===== BILAN MATIÈRES : consommation réelle par matière et par année, d'après les brassins enregistrés =====
+// L'année est celle de la date de brassage. Les quantités sont celles des brassins (pas celles des recettes).
+const BILAN_CATS=[['malts','🌾 Malts'],['flocons','🥣 Flocons'],['houblons','🌿 Houblons'],['levures','🧬 Levures'],['epices','🧂 Épices'],['sucres','🍬 Sucres'],['autres','📦 Autres']];
+function bilanEtat(){window.__bilan=window.__bilan||{annee:null,vue:'matiere'};return window.__bilan;}
+function bilanAnnees(){return [...new Set(state.brassins.map(b=>(b.date||'').slice(0,4)).filter(a=>/^\d{4}$/.test(a)))].sort().reverse();}
+function bilanAnneeCourante(){
+  const e=bilanEtat(),as=bilanAnnees();
+  if(e.annee==='toutes'||as.includes(e.annee))return e.annee;
+  const cette=String(new Date().getFullYear());
+  return as.includes(cette)?cette:(as[0]||'toutes');
+}
+function bilanNomBiere(br){
+  const r=br.recetteId?state.recettes.find(x=>x.id===br.recetteId):null;
+  return (r&&r.nom)||br.nomBase||br.nom||'—';
+}
+function bilanCalc(annee){
+  const bs=state.brassins.filter(b=>annee==='toutes'||(b.date||'').slice(0,4)===annee);
+  const mat={},bieres={};
+  let volume=0;
+  bs.forEach(br=>{
+    const nb=bilanNomBiere(br);
+    const B=bieres[nb]=bieres[nb]||{nom:nb,brassins:0,volume:0,mat:{}};
+    B.brassins++;B.volume+=coutNombre(br.volume)||0;volume+=coutNombre(br.volume)||0;
+    const lignes=(br.depuisRecette&&Array.isArray(br.ingredients))
+      ?br.ingredients.map(i=>({code:i.code,nom:i.nom,qte:i.qte,lotId:i.lotId,lot:i.lot}))
+      :['malts','houblons','epices','levures'].flatMap(k=>(br[k]||[]).map(x=>({code:x.id,nom:'',qte:x.qte,lotId:null,lot:null})));
+    lignes.forEach(l=>{
+      const q=coutNombre(l.qte);if(!q)return;
+      const info=matParCode(l.code),cle=info?('m:'+info.mat.id):('c:'+l.code);
+      const M=mat[cle]=mat[cle]||{cle,cat:info&&BILAN_CATS.some(c=>c[0]===info.cat)?info.cat:'autres',nom:info?((info.mat.nom&&info.mat.nom!==info.mat.code)?info.mat.nom:info.mat.code):(l.nom||String(l.code)),code:info?info.mat.code:String(l.code),unite:info?(info.mat.unite||''):'',qte:0,brassins:new Set(),bieres:{},cout:0,sansPrix:0};
+      M.qte+=q;M.brassins.add(br.id);
+      const mb=M.bieres[nb]=M.bieres[nb]||{nom:nb,qte:0,brassins:new Set()};mb.qte+=q;mb.brassins.add(br.id);
+      const p=coutPrixLigne(l.code,l.lotId,l.lot);
+      if(p.prix!=null)M.cout+=q*p.prix;else M.sansPrix++;
+      const bm=B.mat[cle]=B.mat[cle]||{cle,qte:0};bm.qte+=q;
+    });
+  });
+  const liste=Object.values(mat).sort((a,b)=>b.qte-a.qte||a.nom.localeCompare(b.nom));
+  return {annee,brassins:bs.length,volume,sansDate:state.brassins.filter(b=>!/^\d{4}/.test(b.date||'')).length,
+    cats:BILAN_CATS.map(([k,l])=>({k,l,mat:liste.filter(m=>m.cat===k)})).filter(c=>c.mat.length),mat,
+    bieres:Object.values(bieres).sort((a,b)=>b.brassins-a.brassins||a.nom.localeCompare(b.nom))};
+}
+// Nombre lisible : milliers séparés, décimales utiles seulement (3 au plus sous 10, 2 sous 100, 1 au-delà)
+function bilanNb(x,d){
+  const p=(Math.round(x*Math.pow(10,d))/Math.pow(10,d)).toFixed(d).split('.');
+  const ent=p[0].replace(/\B(?=(\d{3})+(?!\d))/g,'\u202f'),dec=d?p[1].replace(/0+$/,''):'';
+  return ent+(dec?','+dec:'');
+}
+function bilanQte(q,u){return bilanNb(q,q>=100?1:(q>=10?2:3))+(u?' '+crEsc(u):'');}
+function bilanTitre(annee){return annee==='toutes'?'toutes années':annee;}
+function renderBilan(){
+  const el=document.getElementById('brassage-sub'),e=bilanEtat(),as=bilanAnnees();
+  if(!state.brassins.length){el.innerHTML='<div style="color:var(--text-muted);font-size:13px;text-align:center;padding:24px">Aucun brassin enregistré : le bilan se remplit avec les brassins.</div>';return;}
+  const a=bilanAnneeCourante(),k=bilanCalc(a);
+  let h=`<div style="display:flex;gap:8px;margin-bottom:10px;align-items:stretch">
+    <select class="form-input" id="bilan-annee" style="flex:0 0 auto;width:auto;margin:0" onchange="bilanEtat().annee=this.value;renderBilan()">
+      ${as.map(x=>`<option value="${x}"${x===a?' selected':''}>${x}</option>`).join('')}<option value="toutes"${a==='toutes'?' selected':''}>Toutes</option></select>
+    <button class="btn ${e.vue==='matiere'?'btn-primary':'btn-secondary'} btn-sm" style="flex:1;margin:0" onclick="bilanEtat().vue='matiere';renderBilan()">Par matière</button>
+    <button class="btn ${e.vue==='biere'?'btn-primary':'btn-secondary'} btn-sm" style="flex:1;margin:0" onclick="bilanEtat().vue='biere';renderBilan()">Par bière</button>
+  </div>
+  <div id="bilan-resume" style="font-size:12px;color:var(--text-muted);margin-bottom:10px">Matières consommées d'après les brassins enregistrés (${bilanTitre(a)}) : <b style="color:var(--text)">${k.brassins} brassin${k.brassins>1?'s':''}</b>${k.volume?', '+bilanNb(k.volume,0)+' L brassés':''}.${a!=='toutes'&&k.sansDate?' '+k.sansDate+' brassin'+(k.sansDate>1?'s':'')+' sans date non compté'+(k.sansDate>1?'s':'')+'.':''}</div>`;
+  if(!k.cats.length)h+='<div class="alert alert-orange" style="font-size:12px">Aucun ingrédient enregistré sur ces brassins.</div>';
+  else if(e.vue==='biere'){
+    h+=k.bieres.map(b=>{
+      const ms=Object.values(b.mat).map(x=>Object.assign({q:x.qte},k.mat[x.cle])).sort((x,y)=>BILAN_CATS.findIndex(c=>c[0]===x.cat)-BILAN_CATS.findIndex(c=>c[0]===y.cat)||y.q-x.q);
+      return `<div class="cmd-item bilan-biere"><div class="cmd-top"><div class="cmd-client">${crEsc(b.nom)}</div></div>
+        <div class="cmd-date">${b.brassins} brassin${b.brassins>1?'s':''}${b.volume?' · '+bilanNb(b.volume,0)+' L':''}</div>
+        <table style="width:100%;border-collapse:collapse;margin-top:6px">${ms.map(m=>`<tr><td style="padding:3px 0;font-size:12px;border-bottom:1px solid var(--border)">${crEsc(m.nom)}</td><td style="padding:3px 0;font-size:12px;text-align:right;white-space:nowrap;border-bottom:1px solid var(--border)"><b>${bilanQte(m.q,m.unite)}</b></td></tr>`).join('')}</table></div>`;
+    }).join('');
+  }else{
+    h+=k.cats.map(c=>{
+      const u=[...new Set(c.mat.map(m=>m.unite))],tot=u.length===1?c.mat.reduce((s,m)=>s+m.qte,0):null;
+      return `<div class="cmd-item bilan-cat"><div class="cmd-top"><div class="cmd-client">${c.l}</div><div style="font-size:13px;font-weight:700;color:var(--amber-light);white-space:nowrap">${tot!=null?bilanQte(tot,u[0]):''}</div></div>
+      ${c.mat.map(m=>{
+        const bi=Object.values(m.bieres).sort((x,y)=>y.qte-x.qte);
+        return `<details class="bilan-mat" style="border-top:1px solid var(--border);padding:6px 0"><summary style="display:flex;justify-content:space-between;gap:8px;cursor:pointer;font-size:13px;list-style:none"><span>▸ ${crEsc(m.nom)}<span style="color:var(--text-muted);font-size:11px"> · ${m.brassins.size} brassin${m.brassins.size>1?'s':''}</span></span><b style="white-space:nowrap">${bilanQte(m.qte,m.unite)}</b></summary>
+          <div style="padding:4px 0 2px 14px">${bi.map(x=>`<div style="display:flex;justify-content:space-between;gap:8px;font-size:12px;color:var(--text-muted);padding:1px 0"><span>${crEsc(x.nom)} (${x.brassins.size} brassin${x.brassins.size>1?'s':''})</span><span style="white-space:nowrap">${bilanQte(x.qte,m.unite)}</span></div>`).join('')}
+          <div style="font-size:11px;color:var(--text-muted);margin-top:3px">Coût au prix des lots utilisés : ${m.cout>0?coutEur(m.cout):'—'}${m.sansPrix?' ⚠️ '+m.sansPrix+' ligne'+(m.sansPrix>1?'s':'')+' sans prix':''}</div></div></details>`;
+      }).join('')}</div>`;
+    }).join('');
+  }
+  h+=`<div style="display:flex;gap:8px;margin-top:4px"><button class="btn btn-secondary btn-sm" style="flex:1" onclick="imprimerBilan()">🖨️ Imprimer / PDF</button><button class="btn btn-secondary btn-sm" style="flex:1" onclick="exporterBilan()">⬇️ Exporter (tableur)</button></div>
+  <div style="font-size:11px;color:var(--text-muted);margin-top:8px">Un brassin qui n'est pas saisi dans l'appli ne compte pas. L'année est celle de la date de brassage.</div>`;
+  el.innerHTML=h;
+}
+// Lignes du bilan : une par matière et par bière
+function bilanLignes(k){
+  const L=[];
+  k.cats.forEach(c=>c.mat.forEach(m=>Object.values(m.bieres).sort((x,y)=>y.qte-x.qte).forEach(b=>L.push({cat:c.l.replace(/^\S+\s/,''),nom:m.nom,code:m.code,unite:m.unite,biere:b.nom,brassins:b.brassins.size,qte:b.qte}))));
+  return L;
+}
+function exporterBilan(){
+  const a=bilanAnneeCourante(),k=bilanCalc(a);
+  const n=x=>String(Math.round(x*1000)/1000).replace('.',','),t=x=>'"'+String(x==null?'':x).replace(/"/g,'""')+'"';
+  const lignes=[['Année','Catégorie','Matière','Code','Bière','Brassins','Quantité','Unité'].map(t).join(';')]
+    .concat(bilanLignes(k).map(l=>[t(bilanTitre(a)),t(l.cat),t(l.nom),t(l.code),t(l.biere),l.brassins,n(l.qte),t(l.unite)].join(';')));
+  const blob=new Blob(['﻿'+lignes.join('\r\n')],{type:'text/csv;charset=utf-8'}),url=URL.createObjectURL(blob),lien=document.createElement('a');
+  lien.href=url;lien.download='bilan_matieres_'+(a==='toutes'?'toutes_annees':a)+'.csv';
+  document.body.appendChild(lien);lien.click();lien.remove();setTimeout(()=>URL.revokeObjectURL(url),2000);
+}
+function imprimerBilan(){
+  const a=bilanAnneeCourante(),k=bilanCalc(a),e=crEsc;
+  const w=window.open('','_blank');
+  if(!w){alert('Autorise les fenêtres pop-up pour imprimer.');return;}
+  const tables=k.cats.map(c=>{
+    const u=[...new Set(c.mat.map(m=>m.unite))],tot=u.length===1?c.mat.reduce((s,m)=>s+m.qte,0):null;
+    return `<h2>${e(c.l.replace(/^\S+\s/,''))}${tot!=null?' : '+bilanQte(tot,u[0]):''}</h2>
+    <table><tr><th style="width:34%">Matière</th><th style="width:14%">Quantité</th><th style="width:10%">Brassins</th><th>Détail par bière</th></tr>
+    ${c.mat.map(m=>`<tr><td>${e(m.nom)}</td><td class="n"><b>${bilanQte(m.qte,m.unite)}</b></td><td class="n">${m.brassins.size}</td><td class="d">${Object.values(m.bieres).sort((x,y)=>y.qte-x.qte).map(b=>e(b.nom)+' : '+bilanQte(b.qte,m.unite)).join(' ; ')}</td></tr>`).join('')}</table>`;
+  }).join('');
+  w.document.write(`<!DOCTYPE html><html lang="fr"><head><meta charset="UTF-8"><title>Bilan matières ${e(bilanTitre(a))}</title>
+  <style>
+    @page { size: A4 portrait; margin: 1.4cm 1.6cm; }
+    body { font-family: Calibri, Carlito, Arial, Helvetica, sans-serif; color:#000; font-size:10.5pt; max-width:17.8cm; margin:0 auto; }
+    .top { font-size:8.5pt; color:#595959; text-align:right; border-bottom:1px solid #7f7f7f; padding-bottom:4px; margin-bottom:10px; }
+    h1 { font-size:17pt; margin:0 0 2px; } .sub { font-size:11pt; margin-bottom:10px; }
+    h2 { font-size:12pt; margin:12px 0 4px; }
+    table { width:100%; border-collapse:collapse; table-layout:fixed; }
+    td, th { border:1px solid #7f7f7f; padding:3px 6px; font-size:9.5pt; vertical-align:top; word-wrap:break-word; }
+    th { background:#d9d9d9; text-align:left; } td.n { text-align:right; white-space:nowrap; } td.d { font-size:8.5pt; }
+    tr { page-break-inside:avoid; }
+    .foot { margin-top:10px; font-size:8.5pt; color:#595959; }
+    @media print { .noprint { display:none; } }
+    .noprint { text-align:center; margin:14px; }
+    .noprint button { background:#333; color:#fff; border:none; padding:12px 28px; font-size:15px; border-radius:8px; cursor:pointer; font-weight:bold; }
+  </style></head><body>
+  <div class="noprint"><button onclick="window.print()">🖨️ Imprimer / Enregistrer en PDF</button></div>
+  <div class="top">Brasserie des Gorges de la Méouge – Bilan matières</div>
+  <h1>Bilan matières ${e(bilanTitre(a))}</h1>
+  <div class="sub">Matières consommées d'après les brassins enregistrés : ${k.brassins} brassin${k.brassins>1?'s':''}${k.volume?', '+bilanNb(k.volume,0)+' L brassés':''}.</div>
+  ${tables||'<p>Aucun ingrédient enregistré sur ces brassins.</p>'}
+  <div class="foot">Quantités réellement utilisées dans les brassins, classées par année de brassage. Édité le ${crDate(todayStr())}.</div>
+  </body></html>`);
+  w.document.close();
 }
 </script>
 </body>
