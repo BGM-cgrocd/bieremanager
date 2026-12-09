@@ -299,7 +299,7 @@ body{font-family:'Inter',sans-serif;background:var(--dark);color:var(--text);min
 <!-- CONFIG -->
 <div class="content" id="tab-config">
   <div class="section-title">⚙️ Configuration</div>
-  <div style="font-size:11px;color:var(--text-muted);margin:-8px 0 12px">Version du 08/12/2026 (y) · bilan matières par année (Brassage, sous-onglet Bilan)</div>
+  <div style="font-size:11px;color:var(--text-muted);margin:-8px 0 12px">Version du 08/12/2026 (z) · regrouper des lots (Brassage, sous-onglet Matières)</div>
   <div class="card">
     <div class="card-title">💾 Sauvegarde des données</div>
     <div id="derniere-sauvegarde" style="font-size:12px;margin-bottom:10px"></div>
@@ -777,6 +777,22 @@ body{font-family:'Inter',sans-serif;background:var(--dark);color:var(--text);min
     <button class="btn btn-secondary btn-sm" style="margin-top:4px" onclick="emballagesAjouter()">＋ Ajouter un format</button>
     <button class="btn btn-primary" style="margin-top:12px" onclick="saveEmballages()">Enregistrer</button>
     <button class="btn btn-secondary" style="margin-top:8px" onclick="emballagesDefaut()">↩️ Remettre les valeurs d'origine</button>
+  </div>
+</div>
+
+<!-- MODAL REGROUPER DES LOTS -->
+<div class="modal-overlay" id="modal-regrouper">
+  <div class="modal">
+    <button class="modal-close" onclick="closeModal('modal-regrouper')">✕</button>
+    <div class="modal-title">🔗 Regrouper des lots</div>
+    <p style="font-size:12px;color:var(--text-muted);margin-bottom:12px">Pour une livraison où plusieurs numéros de lot sont mélangés sur la palette : les lots cochés deviennent un seul lot groupé. Les stocks s'additionnent, et les brassins qui utilisaient ces lots renvoient au lot groupé.</p>
+    <div class="form-group"><label class="form-label">Matière</label>
+      <select class="form-input" id="rg-matiere" onchange="rgChoisirMatiere()"></select></div>
+    <div id="rg-lots"></div>
+    <div class="form-group" style="margin-top:10px"><label class="form-label">Nom du lot groupé</label>
+      <input type="text" class="form-input" id="rg-nom" oninput="this.dataset.modifie='1'"></div>
+    <div id="rg-apercu" style="margin-bottom:12px"></div>
+    <button class="btn btn-primary" onclick="rgRegrouper()">🔗 Regrouper les lots cochés</button>
   </div>
 </div>
 
@@ -3401,7 +3417,8 @@ function renderMatieres(){
     <button class="btn btn-secondary" style="flex:0 0 auto;margin:0;color:var(--red-light)" onclick="reinitStocks()" title="Vider les lots">🔄 Vider stocks</button>
   </div>
   <button class="btn btn-secondary btn-sm" style="width:100%;margin:0 0 12px" onclick="voirLotsArchives=!voirLotsArchives;renderMatieres()">${voirLotsArchives?'🙈 Masquer les lots archivés':'📦 Afficher les lots archivés'}</button>
-  <button class="btn btn-secondary btn-sm" style="width:100%;margin:0 0 12px" onclick="openNettoyage()">🧹 Nettoyer les lots épuisés</button>`;
+  <button class="btn btn-secondary btn-sm" style="width:100%;margin:0 0 12px" onclick="openNettoyage()">🧹 Nettoyer les lots épuisés</button>
+  <button class="btn btn-secondary btn-sm" style="width:100%;margin:0 0 12px" onclick="openRegrouperLots()">🔗 Regrouper des lots (livraison mélangée)</button>`;
   const ligneMatiere=(cat,m)=>{
     const stockTot=stockIngredient(m);
     const unite=m.unite||'';
@@ -6128,6 +6145,96 @@ function imprimerBilan(){
   <div class="foot">Quantités réellement utilisées dans les brassins, classées par année de brassage. Édité le ${crDate(todayStr())}.</div>
   </body></html>`);
   w.document.close();
+}
+
+// ===== REGROUPER DES LOTS d'une même matière (livraison où plusieurs numéros de lot sont mélangés) =====
+// Le lot groupé garde l'identifiant du premier lot coché ; les stocks s'additionnent, le prix est la moyenne
+// pondérée par les stocks ; les brassins qui utilisaient ces lots renvoient au lot groupé.
+function rgMatieres(){
+  const L=[];
+  MAT_CATS.forEach(cat=>(state.matieres[cat.k]||[]).forEach(m=>{if(!m.archive&&(m.lots||[]).filter(l=>!l.archive).length>=2)L.push({cat,m});}));
+  return L;
+}
+function rgCourant(){
+  const id=document.getElementById('rg-matiere').value;
+  return rgMatieres().find(x=>x.m.id===id)||null;
+}
+function openRegrouperLots(){
+  const ms=rgMatieres();
+  if(!ms.length){alert('Aucune matière n\'a deux lots à regrouper.');return;}
+  document.getElementById('rg-matiere').innerHTML=MAT_CATS.map(cat=>{
+    const l=ms.filter(x=>x.cat.k===cat.k);
+    return l.length?`<optgroup label="${crEsc(cat.l)}">${l.map(x=>`<option value="${crEsc(x.m.id)}">${crEsc((x.m.code?x.m.code+' · ':'')+(x.m.nom||''))}</option>`).join('')}</optgroup>`:'';
+  }).join('');
+  rgChoisirMatiere();
+  document.getElementById('modal-regrouper').classList.add('open');
+}
+function rgChoisirMatiere(){
+  const x=rgCourant(),el=document.getElementById('rg-lots');
+  document.getElementById('rg-nom').value='';delete document.getElementById('rg-nom').dataset.modifie;
+  if(!x){el.innerHTML='';rgMaj();return;}
+  const u=x.m.unite||'';
+  el.innerHTML='<label class="form-label">Lots à regrouper (au moins deux)</label>'+lotsTries((x.m.lots||[]).filter(l=>!l.archive)).map(({l})=>
+    `<label style="display:flex;gap:8px;align-items:flex-start;padding:6px 0;font-size:13px;border-bottom:1px solid var(--border)"><input type="checkbox" class="rg-case" data-lot="${crEsc(l.id)}" onchange="rgMaj()" style="margin-top:3px;flex:0 0 auto;width:18px;height:18px;accent-color:var(--amber)"><span><b>${crEsc(l.lot||'(sans n°)')}</b><br><span style="font-size:11px;color:var(--text-muted)">${lotDateCourte(l)?'reçu '+lotDateCourte(l)+' · ':''}${l.stock||0} ${crEsc(u)}${coutNombre(l.prix)!=null?' · '+crFr(coutNombre(l.prix),3)+' €/'+crEsc(u||'u'):''}${l.analyse&&l.analyse.alpha?' · α '+crEsc(l.analyse.alpha)+' %':''}</span></span></label>`).join('');
+  rgMaj();
+}
+function rgChoisis(){
+  const x=rgCourant();if(!x)return [];
+  const ids=[...document.querySelectorAll('#rg-lots .rg-case:checked')].map(c=>c.dataset.lot);
+  return (x.m.lots||[]).filter(l=>ids.includes(l.id));
+}
+// Résultat du regroupement : stock, prix moyen pondéré, brassins concernés
+function rgCalc(x,lots){
+  const stock=Math.round(lots.reduce((s,l)=>s+(parseFloat(l.stock)||0),0)*1000)/1000;
+  const ap=lots.filter(l=>coutNombre(l.prix)!=null),poids=ap.reduce((s,l)=>s+Math.max(parseFloat(l.stock)||0,0),0);
+  let prix=null;
+  if(ap.length)prix=poids>0?ap.reduce((s,l)=>s+coutNombre(l.prix)*Math.max(parseFloat(l.stock)||0,0),0)/poids:ap.reduce((s,l)=>s+coutNombre(l.prix),0)/ap.length;
+  if(prix!=null)prix=Math.round(prix*10000)/10000;
+  const ids=new Set(lots.map(l=>l.id));
+  const brassins=state.brassins.filter(b=>Array.isArray(b.ingredients)&&b.ingredients.some(i=>ids.has(i.lotId)));
+  const alphas=[...new Set(lots.map(l=>l.analyse&&l.analyse.alpha?String(l.analyse.alpha):''))];
+  const dates=lots.map(l=>lotDateIso(l)).filter(Boolean).sort();
+  return {stock,prix,prixIncomplet:ap.length>0&&ap.length<lots.length,brassins,alphaDifferent:alphas.length>1,date:dates.length?dates[dates.length-1]:''};
+}
+function rgMaj(){
+  const x=rgCourant(),lots=rgChoisis(),nom=document.getElementById('rg-nom'),ap=document.getElementById('rg-apercu');
+  if(!nom.dataset.modifie)nom.value=lots.map(l=>l.lot||'(sans n°)').join(' / ');
+  if(!x||lots.length<2){ap.innerHTML='<div style="font-size:12px;color:var(--text-muted)">Coche au moins deux lots.</div>';return;}
+  const k=rgCalc(x,lots),u=x.m.unite||'';
+  let h=`<div class="alert alert-green" style="font-size:13px">Lot groupé : <b>${k.stock} ${crEsc(u)}</b> en stock${k.prix!=null?', à <b>'+crFr(k.prix,3)+' €/'+crEsc(u||'u')+'</b> (moyenne pondérée par les stocks)':''}.</div>`;
+  if(k.prixIncomplet)h+='<div class="alert alert-orange" style="font-size:12px;margin-top:8px">⚠️ Un des lots n\'a pas de prix : la moyenne ne porte que sur les lots qui en ont un.</div>';
+  if(k.alphaDifferent)h+='<div class="alert alert-orange" style="font-size:12px;margin-top:8px">⚠️ Ces lots n\'ont pas la même analyse (acides alpha). Le lot groupé gardera celle du premier lot coché : à vérifier avant de regrouper des houblons.</div>';
+  h+=`<div style="font-size:12px;color:var(--text-muted);margin-top:8px">${k.brassins.length?k.brassins.length+' brassin'+(k.brassins.length>1?'s utilisent':' utilise')+' ces lots : '+(k.brassins.length>1?'ils afficheront':'il affichera')+' le lot groupé.':'Aucun brassin n\'utilise encore ces lots.'}</div>`;
+  ap.innerHTML=h;
+}
+function rgRegrouper(){
+  const x=rgCourant(),lots=rgChoisis(),nom=document.getElementById('rg-nom').value.trim();
+  if(!x||lots.length<2){alert('Coche au moins deux lots de la même matière.');return;}
+  if(!nom){alert('Donne un nom au lot groupé, par exemple les numéros séparés par « / ».');return;}
+  const k=rgCalc(x,lots),u=x.m.unite||'';
+  if(!confirm('Regrouper '+lots.length+' lots de « '+(x.m.nom||x.m.code||'')+' » en un seul lot « '+nom+' » ?\n\nStock du lot groupé : '+k.stock+' '+u+(k.brassins.length?'\n'+k.brassins.length+' brassin(s) renverront au lot groupé.':'')+'\n\nCette opération ne se défait pas.'))return;
+  const garde=lots[0],retires=new Set(lots.slice(1).map(l=>l.id)),tous=new Set(lots.map(l=>l.id));
+  // trace des lots d'origine, pour mémoire
+  garde.lotsRegroupes=lots.flatMap(l=>Array.isArray(l.lotsRegroupes)&&l.lotsRegroupes.length?l.lotsRegroupes:[{lot:l.lot||'',stock:parseFloat(l.stock)||0,prix:coutNombre(l.prix),date:lotDateIso(l)||''}]);
+  garde.lot=nom;garde.stock=k.stock;
+  if(k.prix!=null)garde.prix=k.prix;
+  if(k.date)garde.date=k.date;
+  x.m.lots=(x.m.lots||[]).filter(l=>!retires.has(l.id));
+  // brassins : mêmes lignes, lot groupé ; deux lignes du même ingrédient à la même étape n'en font plus qu'une
+  state.brassins.forEach(b=>{
+    if(!Array.isArray(b.ingredients)||!b.ingredients.some(i=>tous.has(i.lotId)))return;
+    const vus={},res=[];
+    b.ingredients.forEach(i=>{
+      if(!tous.has(i.lotId)){res.push(i);return;}
+      i.lotId=garde.id;i.lot=nom;
+      const cle=i.etape+'|'+i.code;
+      if(vus[cle])vus[cle].qte=Math.round(((parseFloat(vus[cle].qte)||0)+(parseFloat(i.qte)||0))*1e6)/1e6;
+      else{vus[cle]=i;res.push(i);}
+    });
+    b.ingredients=res;
+  });
+  save();closeModal('modal-regrouper');
+  if(brassageSubTab==='matieres')renderMatieres();
 }
 </script>
 </body>
